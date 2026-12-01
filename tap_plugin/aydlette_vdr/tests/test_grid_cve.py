@@ -178,20 +178,30 @@ def test_the_bridge_backs_only_reconciled_unreachability(grid):
     from tap_plugin.fedramp_20x_vdr.evaluations import backed_factors
 
     from tap_grid.grift import grift_import
+    from tap_grid.grift.upgrade import build_header
 
     from tap_plugin.aydlette_vdr.method.reconcile import ComponentState
     from tap_plugin.aydlette_vdr.searches.pain import evaluate_rows
     from tap_plugin.aydlette_vdr.vdr_bridge import build_evaluations
 
+    from tap_plugin.fedramp_20x_vdr.exposures import open_exposure_rows
+
+    exposure_of = g.mint_exposures()  # by finding id
     states: dict[str, ComponentState] = {}
     rows, block = evaluate_rows({"now": g.NOW.isoformat()}, deadlines=False, states_sink=states)
-    doc, counts = build_evaluations(rows, states, block["profile"], g.NOW)
+    doc, counts = build_evaluations(rows, states, block["profile"], g.NOW, open_exposure_rows())
+    doc["metadata"] = build_header(doc)  # as the collector does before it submits
     result = grift_import(doc)
     assert result.success, result.errors
-    assert counts["evaluations"] == 7 and counts["backed_unreachable"] == 3
-    backed = backed_factors([grid[k] for k in g.FINDINGS], scheme="aydlette")
-    assert {k for k in g.FINDINGS if backed[grid[k]]["internet_reachable"] is False} == {"F2", "F4", "F7"}
-    assert all(backed[grid[k]]["likely_exploitable"] is None for k in g.FINDINGS)
+    # Seven rated findings. F7 names no vulnerability, so fedramp_20x_vdr holds no exposure of it and it gets no
+    # evaluation; each of the other six has one exposure.
+    linked = [k for k in g.FINDINGS if g.FINDINGS[k][1]]
+    assert set(exposure_of) == {grid[k] for k in linked} and len(linked) == 6
+    assert (counts["evaluations"], counts["no_exposure"], counts["backed_unreachable"]) == (6, 1, 2)
+    backed = backed_factors(list(exposure_of.values()), scheme="aydlette")
+    by_key = {k: backed[exposure_of[grid[k]]] for k in linked}
+    assert {k for k in linked if by_key[k]["internet_reachable"] is False} == {"F2", "F4"}
+    assert all(by_key[k]["likely_exploitable"] is None and by_key[k]["pain"] is None for k in linked)
 
 
 # ------------------------------------------------------------------------------------------- the environmental vector

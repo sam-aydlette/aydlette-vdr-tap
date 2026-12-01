@@ -128,7 +128,10 @@ def build_grid() -> dict[str, str]:
         create_edge(Entity.objects.get(pk=a), Entity.objects.get(pk=b), etype, {})
 
     for host in ADDRESSES.values():
-        ids[host] = node("computing_core__host", {"name": host, "realm": "fixture", "stable_id": host})
+        made = create_node("computing_core__host", {"name": host, "stable_id": host},
+                           dimensions={"tap.computing.host_type": "assert"})  # fmt: skip
+        assert made.success, made.errors
+        ids[host] = str(made.entity_id)
 
     declarations: dict[str, dict[str, Any]] = {
         "web01": {"exposure_intent": "public-edge", "data": ["public"], "agency_scope": "multi"},

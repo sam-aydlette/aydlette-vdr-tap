@@ -10,6 +10,7 @@ class AydletteVdrConfig(TapPluginConfig):
     def ready(self) -> None:
         super().ready()
         from tap_cares.registry import register_collector
+        from tap_plugin.fedramp_20x_vdr.methods import register_method
 
         from tap_plugin.aydlette_vdr.collectors.vdr_evaluations.collector import VdrEvaluationsCollector
 
@@ -19,8 +20,18 @@ class AydletteVdrConfig(TapPluginConfig):
             cls=VdrEvaluationsCollector,
             name="Aydlette VDR Evaluations",
             description=(
-                "Writes the vulnerability-evidence method's IRV and LEV for every open finding as fedramp_20x_vdr "
+                "Writes the vulnerability-evidence method's IRV and LEV for every open exposure as fedramp_20x_vdr "
                 "evaluations of scheme aydlette, so other methods on the grid can read them. Internet unreachability is "
-                "backed with evidence only when reconciliation supports it. Reads the grid; no network."
+                "backed only when reconciliation supports it. Run after fedramp_20x_vdr:vdr_exposures. Reads the grid; "
+                "no network."
             ),
+        )
+        # One method writes one scheme. Only this collector's cited inputs back a factor: a person's evidence does not
+        # count on this method's evaluations, and the method rests on no documented default.
+        register_method(
+            scheme="aydlette",
+            evaluator="aydlette_vdr",
+            collector=("aydlette_vdr", "vdr_evaluations"),
+            accepts_evidence=False,
+            documented_defaults=(),
         )

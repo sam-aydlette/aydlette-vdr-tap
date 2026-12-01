@@ -93,21 +93,28 @@ along with where the timeframes came from (REQ-RUL-2).
 
 ## fedramp_20x_vdr evaluations
 
-One collector, `aydlette_vdr:vdr_evaluations`, puts this method on the same grid as VDR-max and other methods. Run it
-after the observers. It writes one `fedramp_20x_vdr__vdr_evaluation` per open finding with scheme `aydlette`:
+One collector, `aydlette_vdr:vdr_evaluations`, puts this method on the same grid as VDR-max and other methods.
+fedramp_20x_vdr evaluates exposures: one finding on one component in one container under one owner, kept by its own
+`vdr_exposures` collector for every open finding that names a vulnerability. Run this collector after the observers and
+after `fedramp_20x_vdr:vdr_exposures`. It writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open
+exposure of a finding the method rated:
 
 * `internet_reachable` and `likely_exploitable` are this method's IRV and LEV. Several CVEs on one finding combine to the
-  worst.
-* `pain` stays null, because fedramp_20x_vdr v0 refuses a value. The rating and the bases of all three are in
-  `rationale`.
-* `evaluator` names the governed profile and its digest. The profile is `aydlette-starter` unless
-  `AYDLETTE_VDR_PROFILE` names another.
+  worst, and every exposure of one finding carries the finding's answer.
+* `pain` stays null: the method hands over no PAIN. Its rating and the bases of all three are in `rationale`, with the
+  governed profile and its digest. The profile is `aydlette-starter` unless `AYDLETTE_VDR_PROFILE` names another.
+* `evaluator` is `aydlette_vdr`, the evaluator the plugin registers for the scheme.
 
-Other methods read a factor as the worst case unless evidence backs it. This collector backs only one thing:
-`internet_reachable = false`, with basis `protected_at_perimeter`, when the component is declared internal, Figure 6
-finds it consistent, a fresh observation found no path, and G4, G5 and G7 pass. The evidence node
-(`compliance_evidence`, source `aydlette_vdr`, key `reconcile:<component>`) lists the observations. LEV false,
-narrowing and deflection are recorded but not backed: none of them is one of the nine CycloneDX justifications.
+A rated finding with no open exposure gets no evaluation, and the run's summary counts them. A finding that names no
+vulnerability (a configuration check, a Security Hub control) has no exposure, so it is rated by the Searches and is not
+handed over.
+
+Other methods read a factor as the worst case unless its method backs it. This collector backs only one thing:
+`internet_reachable = false`, when the component is declared internal, Figure 6 finds it consistent, a fresh
+observation found no path, and G4, G5 and G7 pass. The evaluation cites its input for that factor (`CITES_INPUT`): an
+evidence node (`compliance_evidence`, source `aydlette_vdr`, key `reconcile:<component>`) that lists the observations.
+LEV false, narrowing and deflection are recorded but not backed. The scheme is registered with
+`accepts_evidence=False`, so a person's evidence backs nothing on these evaluations.
 Any method that reads fedramp_20x_vdr evaluations can read these by `evaluation_scheme: aydlette`.
 
 ## Profiles
@@ -144,6 +151,12 @@ A profile is refused (the Search fails) when θ or its rationale is missing, whe
 ## Specification and contributing
 
 [`specs/spec-aydlette-vdr-v0.md`](specs/spec-aydlette-vdr-v0.md) maps every requirement to the code and the test that proves it, including each of the paper's Appendix B conformance tests. Its Paper Coverage table shows how many are implemented. [`CONTRIBUTING.md`](CONTRIBUTING.md) defines when a change, a release and the method are done.
+
+## Known validator failure
+
+`validate_plugin --repo --strict` fails one check on this repository, "Repository carries release-please config +
+manifest (optional)": it has no release-please configuration. TAP calls the check optional, and `--strict` fails it all
+the same. `validate_plugin --level loads --strict` passes.
 
 ## How this was made
 

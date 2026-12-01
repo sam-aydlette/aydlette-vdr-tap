@@ -2,7 +2,8 @@
 
 Runs the same evaluation as the `aydlette-pain` Search, over every declaration and finding on the grid, without a FedRAMP
 class (IRV, LEV and PAIN do not depend on it). The governed profile is `aydlette-starter` unless the environment sets
-AYDLETTE_VDR_PROFILE. Run it after the observers.
+AYDLETTE_VDR_PROFILE. Run it after the observers and after fedramp_20x_vdr's `vdr_exposures` collector: an evaluation is
+of an exposure, and a finding with no open exposure gets none.
 """
 
 from __future__ import annotations
@@ -10,9 +11,12 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime
 
+from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
 
+from tap_grid.grift.upgrade import build_header
 from tap_grid.models import Entity
+from tap_plugin.fedramp_20x_vdr.exposures import open_exposure_rows
 
 from ...method.reconcile import ComponentState
 from ...searches.pain import evaluate_rows
@@ -26,6 +30,13 @@ _SITE_NOTHING = "a1e2"
 
 class VdrEvaluationsCollector(CollectorBase):
     """Turns aydlette_vdr's evaluation into fedramp_20x_vdr evaluations, scheme `aydlette`."""
+
+    # No settings and no secret: the plugin seeds this collector's one run configuration
+    # (grift/run-configuration.grift.json).
+    RUN_CONFIGURATION = NOT_CONFIGURABLE
+    # One run at a time: overlapping runs would race the same grid writes.
+    OVERLAP_WITHIN_CONFIGURATION = False
+    OVERLAP_ACROSS_CONFIGURATIONS = False
 
     def run(self) -> None:
         profile_id = os.environ.get(PROFILE_ENV, "aydlette-starter")
@@ -41,10 +52,19 @@ class VdrEvaluationsCollector(CollectorBase):
             self.record_info(_SITE_NOTHING, "NOTHING_TO_DO", self.summary)
             return
         names = {str(k): v for k, v in Entity.objects.filter(pk__in=sorted(states)).values_list("pk", "name")}
-        doc, counts = build_evaluations(rows, states, block["profile"], now, names)
+        doc, counts = build_evaluations(rows, states, block["profile"], now, open_exposure_rows(), names)
+        if not counts["evaluations"]:
+            self.summary = (
+                f"No open exposures for {counts['no_exposure']} rated findings: nothing to evaluate. Run "
+                "fedramp_20x_vdr:vdr_exposures first."
+            )
+            self.record_info(_SITE_NOTHING, "NOTHING_TO_DO", self.summary, message_data=counts)
+            return
+        doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         self.submit_grift(doc)
         self.summary = (
-            f"{counts['evaluations']} findings evaluated (scheme aydlette): {counts['irv']} IRV, {counts['lev']} LEV; "
-            f"{counts['backed_unreachable']} not internet-reachable with reconciliation evidence."
+            f"{counts['evaluations']} exposures evaluated (scheme aydlette): {counts['irv']} IRV, {counts['lev']} LEV; "
+            f"{counts['backed_unreachable']} not internet-reachable with reconciliation evidence; "
+            f"{counts['no_exposure']} rated findings have no open exposure."
         )
         self.record_info(_SITE_DONE, "BATCH_SUBMITTED", self.summary, message_data=counts)

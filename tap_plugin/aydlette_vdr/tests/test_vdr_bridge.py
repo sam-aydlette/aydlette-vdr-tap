@@ -26,6 +26,12 @@ def state(cell="consistent", path=False, intent="internal", g4=(), g5=(), g7=())
                                                         "fresh": True, "allowlisted": False, "evidence": "probe"}])  # fmt: skip
 
 
+def exposure(fid="f1", container=""):
+    return {"exposure_id": f"x-{fid}-{container}", "finding_id": fid, "finding_source": "scan",
+            "finding_source_key": f"k-{fid}", "component_ref": "", "owner_kind": "none", "owner_ref": "",
+            "container_ref": container}  # fmt: skip
+
+
 def kinds(doc, etype):
     b = doc["batches"][0]
     return [n for n in b["nodes"] if n["entity"]["entity_type"] == etype] + [
@@ -34,7 +40,7 @@ def kinds(doc, etype):
 
 @pytest.mark.spec("req-aydlette-vdr-bridge-1")
 def test_reconciled_internal_component_backs_unreachable_with_evidence():
-    doc, counts = vb.build_evaluations([row()], {"c1": state()}, PROFILE, NOW)
+    doc, counts = vb.build_evaluations([row()], {"c1": state()}, PROFILE, NOW, [exposure()])
     (ev,) = kinds(doc, vb.EVALUATION)
     assert (
         ev["node"]["internet_reachable"] is False
@@ -42,42 +48,60 @@ def test_reconciled_internal_component_backs_unreachable_with_evidence():
         and "PAIN N2" in ev["node"]["rationale"]
     )
     assert ev["node"]["scheme"] == "aydlette" and ev["entity"]["dimensions"]["vdr.scheme"] == "aydlette"
-    (factor,) = kinds(doc, vb.FACTOR_EVIDENCE)
-    assert factor["edge"]["properties"]["factor"] == "internet_reachable"
-    assert factor["edge"]["properties"]["basis"] == "protected_at_perimeter"
-    (cites,) = kinds(doc, vb.FINDING_EVIDENCE)
-    assert cites["edge"]["from_entity_id"] == "f1" and len(kinds(doc, vb.EVIDENCE)) == 1
-    assert cites["edge"]["properties"]["support_kind"] == "informational"  # never makes the finding pass
+    # The evaluator is the registered one, exactly: fedramp_20x_vdr counts a factor only under it.
+    assert ev["node"]["evaluator"] == vb.EVALUATOR == "aydlette_vdr" and "Profile p 1" in ev["node"]["rationale"]
+    (evaluates,) = kinds(doc, vb.EVALUATES)
+    assert evaluates["edge"]["to_key"] == {"entity_type": vb.EXPOSURE, "key": {f: exposure()[f] for f in vb.KEY_FIELDS}}
+    assert {**evaluates["edge"]["to_key"]["key"], "scheme": "aydlette"} == evaluates["edge"]["from_key"]["key"]
+    (cites,) = kinds(doc, vb.CITES_INPUT)
+    assert cites["edge"]["properties"] == {"factors": ["internet_reachable"]}
+    (evidence,) = kinds(doc, vb.EVIDENCE)
+    assert cites["edge"]["to_key"]["key"] == {"source": "aydlette_vdr", "source_key": "reconcile:c1"}
+    assert evidence["node"]["source_key"] == "reconcile:c1"
     assert counts["backed_unreachable"] == 1
 
 
 @pytest.mark.spec("req-aydlette-vdr-bridge-2")
 def test_nothing_is_backed_without_clean_reconciliation():
     for st in (state(g7=["stale"]), state(cell="unobserved", path=None), state(g5=["conflict"]), None):
-        doc, counts = vb.build_evaluations([row()], {"c1": st} if st else {}, PROFILE, NOW)
-        assert counts["backed_unreachable"] == 0 and not kinds(doc, vb.FACTOR_EVIDENCE)
+        doc, counts = vb.build_evaluations([row()], {"c1": st} if st else {}, PROFILE, NOW, [exposure()])
+        assert counts["backed_unreachable"] == 0 and not kinds(doc, vb.CITES_INPUT)
         assert kinds(doc, vb.EVALUATION)[0]["node"]["internet_reachable"] is False  # recorded, not backed
 
 
 @pytest.mark.spec("req-aydlette-vdr-bridge-3")
 def test_dispositions_and_lev_are_recorded_but_never_backed():
-    doc, _ = vb.build_evaluations([row(basis="deflection d1")], {"c1": state()}, PROFILE, NOW)
-    assert not kinds(doc, vb.FACTOR_EVIDENCE)
+    doc, _ = vb.build_evaluations([row(basis="deflection d1")], {"c1": state()}, PROFILE, NOW, [exposure()])
+    assert not kinds(doc, vb.CITES_INPUT)
     assert kinds(doc, vb.EVALUATION)[0]["node"]["likely_exploitable"] is False
 
 
 @pytest.mark.spec("req-aydlette-vdr-bridge-4")
 def test_several_cves_on_one_finding_combine_to_the_worst():
     rows = [row(vuln="a", pain="N2"), row(vuln="b", irv=True, basis="declared public-edge", lev=True, pain="N4")]
-    doc, counts = vb.build_evaluations(rows, {"c1": state()}, PROFILE, NOW)
+    doc, counts = vb.build_evaluations(rows, {"c1": state()}, PROFILE, NOW, [exposure()])
     (ev,) = kinds(doc, vb.EVALUATION)
     assert (
         ev["node"]["internet_reachable"] and ev["node"]["likely_exploitable"] and "PAIN N4" in ev["node"]["rationale"]
     )
-    assert counts == {"evaluations": 1, "backed_unreachable": 0, "irv": 1, "lev": 1}
+    assert counts == {"evaluations": 1, "backed_unreachable": 0, "irv": 1, "lev": 1, "no_exposure": 0}
 
 
 @pytest.mark.spec("req-aydlette-vdr-bridge-5")
 def test_one_evidence_node_per_component():
-    doc, counts = vb.build_evaluations([row("f1"), row("f2")], {"c1": state()}, PROFILE, NOW)
+    doc, counts = vb.build_evaluations(
+        [row("f1"), row("f2")], {"c1": state()}, PROFILE, NOW, [exposure("f1"), exposure("f2")]
+    )
     assert len(kinds(doc, vb.EVIDENCE)) == 1 and counts["backed_unreachable"] == 2
+
+
+@pytest.mark.spec("req-aydlette-vdr-bridge-6")
+def test_one_evaluation_per_open_exposure_and_none_without_one():
+    # f1 runs in two containers: two exposures, two evaluations with the finding's answer. f2 has no exposure.
+    held = [exposure("f1", "c-a"), exposure("f1", "c-b")]
+    doc, counts = vb.build_evaluations([row("f1"), row("f2")], {"c1": state()}, PROFILE, NOW, held)
+    written = kinds(doc, vb.EVALUATION)
+    assert sorted(e["node"]["container_ref"] for e in written) == ["c-a", "c-b"]
+    assert {e["node"]["finding_source_key"] for e in written} == {"k-f1"}
+    assert len(kinds(doc, vb.CITES_INPUT)) == 2 and len(kinds(doc, vb.EVIDENCE)) == 1
+    assert counts == {"evaluations": 2, "backed_unreachable": 2, "irv": 0, "lev": 0, "no_exposure": 1}

@@ -141,18 +141,25 @@ def test_the_bridge_writes_one_evaluation_per_scanner_finding_at_its_worst(grid)
     from tap_plugin.fedramp_20x_vdr.evaluations import backed_factors
 
     from tap_grid.grift import grift_import
+    from tap_grid.grift.upgrade import build_header
 
     from tap_plugin.aydlette_vdr.method.reconcile import ComponentState
     from tap_plugin.aydlette_vdr.searches.pain import evaluate_rows
     from tap_plugin.aydlette_vdr.vdr_bridge import EVALUATION, build_evaluations
 
+    from tap_plugin.fedramp_20x_vdr.exposures import open_exposure_rows
+
+    exposure_of = g.mint_exposures()  # by finding id
     states: dict[str, ComponentState] = {}
     evaluated, block = evaluate_rows({"now": s.NOW.isoformat()}, deadlines=False, states_sink=states)
-    doc, counts = build_evaluations(evaluated, states, block["profile"], s.NOW)
+    doc, counts = build_evaluations(evaluated, states, block["profile"], s.NOW, open_exposure_rows())
+    doc["metadata"] = build_header(doc)  # as the collector does before it submits
     result = grift_import(doc)
     assert result.success, result.errors
-    # Ten rows, nine findings: the kernel plugin's two CVEs are one finding.
-    assert len(evaluated) == 10 and counts["evaluations"] == 9
+    # Ten rows, nine findings: the kernel plugin's two CVEs are one finding. Eight evaluations: the certificate
+    # finding names no CVE, so fedramp_20x_vdr holds no exposure of it.
+    assert len(evaluated) == 10
+    assert (counts["evaluations"], counts["no_exposure"]) == (8, 1)
     kernel = f"{T_KERNEL_DB_BHI[0]}|{T_KERNEL_DB_BHI[1]}"
     (written,) = [
         n["node"]
@@ -164,7 +171,8 @@ def test_the_bridge_writes_one_evaluation_per_scanner_finding_at_its_worst(grid)
     assert g.BHI in written["rationale"] and g.C0303 in written["rationale"]
     # Only the two findings on db01, whose perimeter reconciliation backs, are handed over as not reachable.
     flood = f"{Q_RESET_FLOOD_DB[0]}|{Q_RESET_FLOOD_DB[1]}"
-    findings = {k: v for k, v in grid.items() if "|" in k}
+    findings = {k: exposure_of[v] for k, v in grid.items() if "|" in k and v in exposure_of}
+    assert len(findings) == 8 and f"{T_CERT_WEB[0]}|{T_CERT_WEB[1]}" not in findings
     backed = backed_factors(list(findings.values()), scheme="aydlette")
     assert {k for k, v in findings.items() if backed[v]["internet_reachable"] is False} == {kernel, flood}
     assert counts["backed_unreachable"] == 2

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+Moves the plugin to TAP 0.6. Requires TAP 0.6.0 or later, fedramp_20x_vdr 0.4.0, compliance_core 0.9.0 and
+computing_core 0.13.0. A grid built on an earlier TAP cannot be upgraded in place: TAP 0.6.0 starts from a new
+baseline.
+
+- The `vdr_evaluations` collector writes one evaluation per open fedramp_20x_vdr exposure, not per finding, and runs
+  after `fedramp_20x_vdr:vdr_exposures`. A finding that names no vulnerability has no exposure and gets no evaluation.
+- The plugin registers scheme `aydlette` with evaluator `aydlette_vdr`. Reconciled unreachability is backed by a
+  `CITES_INPUT` edge. A person's evidence backs nothing on this scheme.
+- The collector runs through a run configuration the plugin seeds.
+- One baseline migration replaces the earlier two, and the seed bundles are GRIFT format 1.
+
 ## 0.1.0
 
 The first release. It implements the method of

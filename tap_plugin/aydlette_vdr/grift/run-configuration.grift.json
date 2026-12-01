@@ -1,0 +1,67 @@
+{
+ "metadata": {
+  "grift_version": "1",
+  "spine_version": 2,
+  "type_versions": {
+   "CONFIGURES": 1,
+   "batch": 2,
+   "collector": 2,
+   "run_configuration": 1
+  }
+ },
+ "_reserved": {},
+ "batches": [
+  {
+   "batch_entity": {
+    "entity_id": "c21c11e1-17ff-5202-bcaf-f1809ae4e401",
+    "entity_type": "batch",
+    "name": "aydlette_vdr run configurations v0",
+    "dimensions": {}
+   },
+   "batch_node": {
+    "source": "tap_plugin.aydlette_vdr.grift.run-configuration",
+    "name": "aydlette_vdr run configurations v0",
+    "description": "The plugin's not-configurable run configurations, one per collector: no settings and no secret."
+   },
+   "nodes": [
+    {
+     "entity": {
+      "entity_id": "8e6a2377-f4b3-5b0a-834b-a98f3d310b0e",
+      "entity_type": "run_configuration",
+      "name": "Aydlette VDR Evaluations",
+      "dimensions": {
+       "tap_cares": "run_configuration"
+      }
+     },
+     "node": {
+      "name": "Aydlette VDR Evaluations",
+      "description": "The vdr_evaluations collector's only configuration; it has nothing to configure.",
+      "configurability": "not_configurable",
+      "settings": {},
+      "seeded_by": "plugin:aydlette_vdr"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "entity": {
+      "entity_id": "290b2035-d03a-5ce9-acf2-ee78b2b2ce2a",
+      "entity_type": "edge",
+      "dimensions": {}
+     },
+     "edge": {
+      "edge_type": "CONFIGURES",
+      "properties": {},
+      "from_entity_id": "8e6a2377-f4b3-5b0a-834b-a98f3d310b0e",
+      "to_key": {
+       "entity_type": "collector",
+       "key": {
+        "collector_registry": "aydlette_vdr:vdr_evaluations"
+       }
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

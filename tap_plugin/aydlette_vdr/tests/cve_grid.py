@@ -108,6 +108,8 @@ def build_grid() -> dict[str, str]:
     from tap_grid.models import Entity
     from tap_grid.services import create_edge, create_node
 
+    from tap_plugin.fedramp_20x_vdr.exposures import node_ref
+
     from .. import models as _models  # noqa: F401
 
     pkg = Path(__file__).resolve().parents[1]
@@ -119,18 +121,24 @@ def build_grid() -> dict[str, str]:
 
     ids: dict[str, str] = {}
 
-    def node(etype: str, payload: dict[str, Any]) -> str:
-        made = create_node(etype, payload)
+    def node(etype: str, payload: dict[str, Any], dimensions: dict[str, str] | None = None) -> str:
+        made = create_node(etype, payload, dimensions=dimensions)
         assert made.success, (etype, made.errors)
         return str(made.entity_id)
+
+    def host(name: str) -> str:
+        # A host is keyed by whose numbering its stable_id comes from; "assert" is a plain assertion.
+        return node("computing_core__host", {"name": name, "stable_id": name}, {"tap.computing.host_type": "assert"})
 
     def edge(a: str, b: str, etype: str, props: dict[str, Any] | None = None) -> None:
         create_edge(Entity.objects.get(pk=a), Entity.objects.get(pk=b), etype, props or {})
 
     ids["www"] = node("computing_core__web_host", {"name": "www", "hostname": "www.fixture.test"})
-    ids["api"] = node("computing_core__program", {"name": "api", "program_name": "api"})
-    ids["db"] = node("computing_core__host", {"name": "db", "realm": "fixture", "stable_id": "db"})
-    ids["stray"] = node("computing_core__host", {"name": "stray", "realm": "fixture", "stable_id": "stray"})
+    ids["db"] = host("db")
+    ids["stray"] = host("stray")
+    # A program is keyed by what runs it: here, the db host.
+    runs_on = node_ref("computing_core__host", {"dimension:tap.computing.host_type": "assert", "stable_id": "db"})
+    ids["api"] = node("computing_core__program", {"name": "api", "program_name": "api", "runs_on": runs_on})
 
     declarations: dict[str, dict[str, Any]] = {
         "www": {"exposure_intent": "public-edge", "data": ["public"], "agency_scope": "multi"},
@@ -167,6 +175,33 @@ def build_grid() -> dict[str, str]:
             edge(fid, vulns[vid], "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core")
     ids.update({f"vuln:{v}": e for v, e in vulns.items()})
     return ids
+
+
+def mint_exposures() -> dict[str, str]:
+    """Write the open exposures fedramp_20x_vdr's reach implies for the findings on the grid, as its `vdr_exposures`
+    collector does, and return each exposure's id by its finding's id (every fixture finding has at most one).
+
+    A test harness for the collector's write only: the keys come from the code that ships (`reach_rows`,
+    `exposure_rows`). The collector stamps `opened_at` with the wall clock; the fixture's clock is fixed at `NOW`, so
+    the exposures open an hour before it and an evaluation made at `NOW` counts."""
+    from tap_plugin.fedramp_20x_vdr.exposures import EXPOSES_EDGE, EXPOSURE_TYPE, exposure_rows
+    from tap_plugin.fedramp_20x_vdr.searches.reach import reach_rows
+
+    from tap_grid.models import Entity
+    from tap_grid.services import create_edge, create_node
+
+    # A component of a type with no natural key (the fixture's web host) leaves its reference empty, as on a live grid.
+    implied = exposure_rows(reach_rows({}))
+    assert not implied.unkeyed_findings, implied.unkeyed_findings
+    out: dict[str, str] = {}
+    for x in implied.exposures.values():
+        made = create_node(EXPOSURE_TYPE, {**x.fields, "name": x.name, "status": "open",
+                                           "opened_at": (NOW - timedelta(hours=1)).isoformat()})  # fmt: skip
+        assert made.success, made.errors
+        create_edge(Entity.objects.get(pk=made.entity_id), Entity.objects.get(pk=x.finding_id), EXPOSES_EDGE, {})
+        assert x.finding_id not in out
+        out[x.finding_id] = str(made.entity_id)
+    return out
 
 
 def add_reset_flood(ids: dict[str, str], *, authenticated_ingress: bool | None) -> str:
@@ -212,4 +247,4 @@ def enrich(home: Path) -> Any:
 
     seed_home(home)
     with acting_as(get_builtin_actor(COLLECTOR)):
-        return enrich_grid(parse_settings({}), home)
+        return enrich_grid(parse_settings({}), home, overwrite_sources=())  # fill only, the default

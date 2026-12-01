@@ -1,6 +1,11 @@
 {
  "metadata": {
-  "grift_version": "0"
+  "grift_version": "1",
+  "spine_version": 2,
+  "type_versions": {
+   "aydlette_vdr__profile": 1,
+   "batch": 2
+  }
  },
  "_reserved": {},
  "batches": [

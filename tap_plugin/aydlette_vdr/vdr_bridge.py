@@ -1,21 +1,27 @@
 """aydlette_vdr's results as fedramp_20x_vdr evaluations (scheme `aydlette`). Pure: rows in, a GRIFT batch out.
 
-fedramp_20x_vdr keeps one `vdr_evaluation` per finding per scheme, and reads a factor as the worst case unless evidence
-backs it (`backed_factors`). Writing this method's results there puts them on the same grid as any other method that
-reads evaluations by scheme.
+fedramp_20x_vdr keeps one `vdr_evaluation` per exposure per scheme. An exposure is one finding on one component in one
+container under one owner, kept by fedramp_20x_vdr's own `vdr_exposures` collector for every open finding that concerns a
+vulnerability. Writing this method's results there puts them on the same grid as any other method that reads
+evaluations by scheme.
 
-What is written, per finding (several CVEs on one finding combine to the worst):
+What is written, per open exposure of a rated finding (several CVEs on one finding combine to the worst, and every
+exposure of one finding carries the finding's answer):
 
 * `internet_reachable` and `likely_exploitable`, this method's IRV and LEV.
-* `pain` stays null: fedramp_20x_vdr v0 refuses a value because no basis for lowering PAIN exists. This method's rating is
-  in `rationale`, with the bases of all three.
-* `evaluator` names the method and the governed profile, with its digest.
+* `pain` stays null: this method hands over no PAIN. Its rating is in `rationale`, with the bases of all three and the
+  governed profile with its digest.
+* `evaluator` is `aydlette_vdr`, the evaluator this plugin registers for the scheme (`apps.py`).
+
+A rated finding with no open exposure gets no evaluation and is counted (`no_exposure`): a finding that names no
+vulnerability has none, and neither does one the exposure collector has not reached yet.
 
 What is backed, and so read as false by other methods: only `internet_reachable = false` when reconciliation supports
 it. The component is declared internal, Figure 6 finds it consistent, a fresh observation found no path, and G4, G5 and G7
-pass. The evidence node holds the observers' results, and the basis is `protected_at_perimeter`. Nothing else is backed.
-LEV false is a prediction (Figure 7), not one of the nine CycloneDX justifications, and narrowing and deflection are this
-method's own dispositions. Those values are recorded, and other methods still read them as the worst case.
+pass. The evaluation cites an evidence node holding the observers' results as its input for that factor (`CITES_INPUT`).
+Nothing else is backed. LEV false is a prediction (Figure 7), and narrowing and deflection are this method's own
+dispositions. Those values are recorded, and other methods still read them as the worst case. The scheme is registered
+with `accepts_evidence=False`: a person's evidence backs nothing on this method's evaluations.
 """
 
 from __future__ import annotations
@@ -31,11 +37,13 @@ SCHEME = "aydlette"
 SOURCE = "aydlette_vdr"
 EVALUATION = "fedramp_20x_vdr__vdr_evaluation"
 EVIDENCE = "compliance_core__compliance_evidence"
-EVALUATES = "EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr"
-FACTOR_EVIDENCE = "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"
-FINDING_EVIDENCE = "CITES_COMPLIANCE_EVIDENCE__compliance_core"
+EVALUATOR = "aydlette_vdr"  # what apps.py registers for the scheme; a factor counts only under this exact value
+EXPOSURE = "fedramp_20x_vdr__vdr_exposure"
+EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
+CITES_INPUT = "CITES_INPUT__fedramp_20x_vdr"
 DIMS = {"fedramp.rule": "vdr", "vdr.scheme": SCHEME}
-BASIS = "protected_at_perimeter"
+#: The exposure's natural key, which an evaluation copies verbatim before its scheme.
+KEY_FIELDS = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")
 LEVELS = ("N0", "N1", "N2", "N3", "N4", "N5")
 
 
@@ -64,19 +72,24 @@ def build_evaluations(
     states: dict[str, ComponentState],
     profile_block: dict[str, Any],
     now: datetime,
+    exposures: list[dict[str, Any]],
     names: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, int]]:
+    """`exposures` is fedramp_20x_vdr's `open_exposure_rows()`: each open exposure's key fields and its `finding_id`."""
     by_finding: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         by_finding[r["finding_id"]].append(r)
-    evaluator = (
-        f"aydlette_vdr ({profile_block['profile_id']} {profile_block['version']}, "
-        f"sha256 {str(profile_block['sha256'])[:12]})"
-    )[:255]
+    exposures_of: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for x in exposures:
+        if x.get("finding_id"):
+            exposures_of[str(x["finding_id"])].append(x)
+    profile = (
+        f"Profile {profile_block['profile_id']} {profile_block['version']}, sha256 {str(profile_block['sha256'])[:12]}."
+    )
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
     evidence_keys: dict[str, dict[str, Any]] = {}
-    counts = {"evaluations": 0, "backed_unreachable": 0, "irv": 0, "lev": 0}
+    counts = {"evaluations": 0, "backed_unreachable": 0, "irv": 0, "lev": 0, "no_exposure": 0}
 
     def edge(etype: str, frm: dict[str, Any], to: dict[str, Any], properties: dict[str, Any] | None = None) -> None:
         edges.append({
@@ -85,35 +98,42 @@ def build_evaluations(
         })  # fmt: skip
 
     for fid, rs in sorted(by_finding.items()):
+        held = exposures_of.get(fid, [])
+        if not held:
+            counts["no_exposure"] += 1
+            continue
         irv, lev = any(r["irv"] for r in rs), any(r["lev"] for r in rs)
         pain = max((r["pain"] for r in rs), key=LEVELS.index)
         first = rs[0]
-        key = {"finding_source": first["finding_source"], "finding_source_key": first["source_key"], "scheme": SCHEME}
         rationale = (
-            f"PAIN {pain} (not stored: vdr_evaluation v0 holds no PAIN). "
+            f"PAIN {pain} (not stored: this method hands over no PAIN). {profile} "
             + " ".join(
                 f"[{r.get('vuln_id') or 'no CVE'}] IRV {r['irv']}: {r['irv_basis']}. LEV {r['lev']}: "
                 f"{r['lev_basis']}. PAIN {r['pain']}: needs {r['needs_basis']}."
                 for r in rs
             )  # fmt: skip
         )
-        nodes.append({
-            "entity": {"ref": f"v{len(nodes)}", "entity_type": EVALUATION, "dimensions": dict(DIMS),
-                       "name": f"aydlette evaluation {first['source_key']}"[:255]},
-            "node": {**key, "likely_exploitable": lev, "internet_reachable": irv, "pain": None,
-                     "evaluator": evaluator, "evaluated_at": now.isoformat(), "rationale": rationale},
-        })  # fmt: skip
-        ev_ref = {"from_key": {"entity_type": EVALUATION, "key": key}}
-        edge(EVALUATES, ev_ref, {"to_entity_id": fid})
-        counts["evaluations"] += 1
-        counts["irv"] += irv
-        counts["lev"] += lev
-
         cid = first.get("component_id")
         state = states.get(cid) if cid else None
-        # One evidence node per component, shared by every finding on it: the evidence is about the component's
-        # perimeter, not about any one finding, so a rerun refreshes it once and each finding's citation follows.
-        if not irv and all(backs_unreachable(r, state) for r in rs) and state is not None and cid is not None:
+        backed = not irv and all(backs_unreachable(r, state) for r in rs) and state is not None and cid is not None
+        for x in held:
+            exposure_key = {f: str(x[f]) for f in KEY_FIELDS}
+            key = {**exposure_key, "scheme": SCHEME}
+            nodes.append({
+                "entity": {"ref": f"v{len(nodes)}", "entity_type": EVALUATION, "dimensions": dict(DIMS),
+                           "name": f"aydlette evaluation {first['source_key']}"[:255]},
+                "node": {**key, "likely_exploitable": lev, "internet_reachable": irv, "pain": None,
+                         "evaluator": EVALUATOR, "evaluated_at": now.isoformat(), "rationale": rationale},
+            })  # fmt: skip
+            ev_ref = {"from_key": {"entity_type": EVALUATION, "key": key}}
+            edge(EVALUATES, ev_ref, {"to_key": {"entity_type": EXPOSURE, "key": exposure_key}})
+            counts["evaluations"] += 1
+            counts["irv"] += irv
+            counts["lev"] += lev
+            if not backed or state is None or cid is None:
+                continue
+            # One evidence node per component, shared by every exposure on it: the evidence is about the component's
+            # perimeter, not about any one finding, so a rerun refreshes it once and each evaluation's citation follows.
             ekey = {"source": SOURCE, "source_key": f"reconcile:{cid}"}
             if cid not in evidence_keys:
                 evidence_keys[cid] = ekey
@@ -123,17 +143,12 @@ def build_evaluations(
                     "node": {**ekey, "name": f"No internet path: {(names or {}).get(cid) or cid}"[:255],
                              "kind": "scanner_output", "description": _evidence_text(state)},
                 })  # fmt: skip
-            to_evidence = {"to_key": {"entity_type": EVIDENCE, "key": ekey}}
-            edge(FACTOR_EVIDENCE, ev_ref, to_evidence,
-                 {"factor": "internet_reachable", "basis": BASIS,
-                  "note": "aydlette_vdr reconciliation: declared internal, observed no path (Figure 6)."})  # fmt: skip
-            # informational, not passing: the evidence lowers one factor; it does not make the finding pass.
-            edge(FINDING_EVIDENCE, {"from_entity_id": fid}, to_evidence,
-                 {"support_kind": "informational", "note": "Supports internet_reachable = false (aydlette_vdr)."})  # fmt: skip
+            edge(CITES_INPUT, ev_ref, {"to_key": {"entity_type": EVIDENCE, "key": ekey}},
+                 {"factors": ["internet_reachable"]})  # fmt: skip
             counts["backed_unreachable"] += 1
 
-    title = f"aydlette_vdr evaluations ({counts['evaluations']} findings, {counts['backed_unreachable']} backed)"
-    doc = {"metadata": {"grift_version": "0"}, "_reserved": {}, "batches": [{
+    title = f"aydlette_vdr evaluations ({counts['evaluations']} exposures, {counts['backed_unreachable']} backed)"
+    doc = {"metadata": {}, "_reserved": {}, "batches": [{
         "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": title, "dimensions": {}},
         "batch_node": {"source": "plugins.aydlette_vdr.collectors.vdr_evaluations", "name": title,
                        "description": "This method's IRV and LEV as fedramp_20x_vdr evaluations of scheme aydlette; "
