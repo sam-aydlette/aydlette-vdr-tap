@@ -105,3 +105,22 @@ def test_one_evaluation_per_open_exposure_and_none_without_one():
     assert {e["node"]["finding_source_key"] for e in written} == {"k-f1"}
     assert len(kinds(doc, vb.CITES_INPUT)) == 2 and len(kinds(doc, vb.EVIDENCE)) == 1
     assert counts == {"evaluations": 2, "backed_unreachable": 2, "irv": 0, "lev": 0, "no_exposure": 1}
+
+
+@pytest.mark.spec("req-aydlette-vdr-bridge-7")
+def test_an_evaluation_written_unbacked_withdraws_an_earlier_citation():
+    # f1 is backed. f2's component still reads "not reachable", but G7 now fails: its evaluation is written unbacked
+    # and deletes the citation a run before the gate failed would have left.
+    rows = [row("f1", cid="c1"), row("f2", cid="c2")]
+    doc, counts = vb.build_evaluations(
+        rows, {"c1": state(), "c2": state(g7=["stale"])}, PROFILE, NOW, [exposure("f1"), exposure("f2")]
+    )
+    assert counts["backed_unreachable"] == 1 and len(kinds(doc, vb.CITES_INPUT)) == 1
+    deletes = doc["batches"][0]["deletes"]
+    assert (deletes["on_missing"], deletes["nodes"]) == ("ignore", [])
+    (gone,) = deletes["edges"]
+    assert gone["edge_type"] == vb.CITES_INPUT and gone["from"]["key"]["finding_source_key"] == "k-f2"
+    assert gone["to"] == {"entity_type": vb.EVIDENCE, "key": {"source": "aydlette_vdr", "source_key": "reconcile:c2"}}
+    # With every evaluation backed there is nothing to withdraw.
+    doc, _ = vb.build_evaluations([row("f1")], {"c1": state()}, PROFILE, NOW, [exposure("f1")])
+    assert "deletes" not in doc["batches"][0]

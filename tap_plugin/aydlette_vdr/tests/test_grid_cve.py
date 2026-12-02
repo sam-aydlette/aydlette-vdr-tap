@@ -204,6 +204,42 @@ def test_the_bridge_backs_only_reconciled_unreachability(grid):
     assert all(by_key[k]["likely_exploitable"] is None and by_key[k]["pain"] is None for k in linked)
 
 
+@pytest.mark.spec("req-aydlette-vdr-bridge-7")
+def test_a_backing_that_stops_holding_is_withdrawn_on_the_next_run(grid):
+    from tap_plugin.fedramp_20x_vdr.evaluations import backed_factors
+
+    from tap_grid.grift import grift_import
+    from tap_grid.grift.upgrade import build_header
+
+    from tap_plugin.aydlette_vdr.method.reconcile import ComponentState
+    from tap_plugin.aydlette_vdr.searches.pain import evaluate_rows
+    from tap_plugin.aydlette_vdr.vdr_bridge import build_evaluations
+
+    from tap_plugin.fedramp_20x_vdr.exposures import open_exposure_rows
+
+    exposure_of = g.mint_exposures()  # by finding id
+    f2, f4 = exposure_of[grid["F2"]], exposure_of[grid["F4"]]
+
+    def run(*, db_fails_g7: bool) -> dict[str, Any]:
+        states: dict[str, ComponentState] = {}
+        rows, block = evaluate_rows({"now": g.NOW.isoformat()}, deadlines=False, states_sink=states)
+        if db_fails_g7:  # the answer stays "declared internal, not reachable"; only its support is gone
+            states[grid["db"]].g7 = ["observer stale"]
+        doc, _ = build_evaluations(rows, states, block["profile"], g.NOW, open_exposure_rows())
+        doc["metadata"] = build_header(doc)
+        result = grift_import(doc)
+        assert result.success, result.errors
+        return backed_factors([f2, f4], scheme="aydlette")
+
+    # Nothing to withdraw yet: every delete matches no edge and the import still succeeds.
+    first = run(db_fails_g7=False)
+    assert first[f2]["internet_reachable"] is False and first[f4]["internet_reachable"] is False
+    second = run(db_fails_g7=True)  # F2 and F4 are both on db
+    assert second[f2]["internet_reachable"] is None and second[f4]["internet_reachable"] is None
+    third = run(db_fails_g7=False)  # and they are backed again once reconciliation supports it
+    assert third[f2]["internet_reachable"] is False and third[f4]["internet_reachable"] is False
+
+
 # ------------------------------------------------------------------------------------------- the environmental vector
 def reset_flood(grid: dict[str, Any], tmp_path: Path, *, authenticated_ingress: bool | None) -> dict[str, Any]:
     g.add_reset_flood(grid, authenticated_ingress=authenticated_ingress)

@@ -22,6 +22,10 @@ pass. The evaluation cites an evidence node holding the observers' results as it
 Nothing else is backed. LEV false is a prediction (Figure 7), and narrowing and deflection are this method's own
 dispositions. Those values are recorded, and other methods still read them as the worst case. The scheme is registered
 with `accepts_evidence=False`: a person's evidence backs nothing on this method's evaluations.
+
+A backing that no longer holds is withdrawn. An evaluation written without it carries a delete of the citation an earlier
+run may have left, so a component whose reconciliation stops supporting "not reachable" stops being read as backed on
+the next run.
 """
 
 from __future__ import annotations
@@ -89,6 +93,7 @@ def build_evaluations(
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
     evidence_keys: dict[str, dict[str, Any]] = {}
+    withdrawn: list[dict[str, Any]] = []
     counts = {"evaluations": 0, "backed_unreachable": 0, "irv": 0, "lev": 0, "no_exposure": 0}
 
     def edge(etype: str, frm: dict[str, Any], to: dict[str, Any], properties: dict[str, Any] | None = None) -> None:
@@ -131,6 +136,14 @@ def build_evaluations(
             counts["irv"] += irv
             counts["lev"] += lev
             if not backed or state is None or cid is None:
+                if cid is not None:
+                    # An earlier run may have backed this evaluation. Named by key, so nothing is read here; where no
+                    # such citation exists the delete matches nothing and is ignored.
+                    withdrawn.append({
+                        "edge_type": CITES_INPUT, "from": ev_ref["from_key"],
+                        "to": {"entity_type": EVIDENCE, "key": {"source": SOURCE, "source_key": f"reconcile:{cid}"}},
+                        "reason": "reconciliation does not back internet_reachable = false for this component",
+                    })  # fmt: skip
                 continue
             # One evidence node per component, shared by every exposure on it: the evidence is about the component's
             # perimeter, not about any one finding, so a rerun refreshes it once and each evaluation's citation follows.
@@ -148,10 +161,13 @@ def build_evaluations(
             counts["backed_unreachable"] += 1
 
     title = f"aydlette_vdr evaluations ({counts['evaluations']} exposures, {counts['backed_unreachable']} backed)"
-    doc = {"metadata": {}, "_reserved": {}, "batches": [{
+    doc: dict[str, Any] = {"metadata": {}, "_reserved": {}, "batches": [{
         "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": title, "dimensions": {}},
         "batch_node": {"source": "plugins.aydlette_vdr.collectors.vdr_evaluations", "name": title,
                        "description": "This method's IRV and LEV as fedramp_20x_vdr evaluations of scheme aydlette; "
                                       "unreachability backed only by reconciliation evidence."},
         "nodes": nodes, "edges": edges}]}  # fmt: skip
+    if withdrawn:
+        doc["batches"][0]["deletes"] = {"on_missing": "ignore", "on_tombstoned": "ignore", "nodes": [],
+                                        "edges": withdrawn}  # fmt: skip
     return doc, counts

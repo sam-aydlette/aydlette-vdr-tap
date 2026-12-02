@@ -541,7 +541,7 @@ RID: `req-aydlette-vdr-bridge`
 
 Status: `Implemented`
 
-The `vdr_evaluations` collector writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open exposure of a rated finding, so other methods on the grid can read this method's results. An exposure is fedramp_20x_vdr's unit: one finding on one component in one container under one owner, kept by its `vdr_exposures` collector for open findings that name a vulnerability. A rated finding with no open exposure gets no evaluation and is counted. The plugin registers the scheme with evaluator `aydlette_vdr` and `accepts_evidence=False`. `pain` stays null (the method hands over none); the rating, every basis and the governed profile are in `rationale`. Only `internet_reachable = false` is backed, by a `CITES_INPUT` edge to an evidence node, and only when reconciliation supports it: declared internal, a consistent Figure 6 cell, a fresh observation with no path, and G4, G5 and G7 passing. LEV false and dispositions are recorded but never backed.
+The `vdr_evaluations` collector writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open exposure of a rated finding, so other methods on the grid can read this method's results. An exposure is fedramp_20x_vdr's unit: one finding on one component in one container under one owner, kept by its `vdr_exposures` collector for open findings that name a vulnerability. A rated finding with no open exposure gets no evaluation and is counted. The plugin registers the scheme with evaluator `aydlette_vdr` and `accepts_evidence=False`. `pain` stays null (the method hands over none); the rating, every basis and the governed profile are in `rationale`. Only `internet_reachable = false` is backed, by a `CITES_INPUT` edge to an evidence node, and only when reconciliation supports it: declared internal, a consistent Figure 6 cell, a fresh observation with no path, and G4, G5 and G7 passing. LEV false and dispositions are recorded but never backed. A backing is withdrawn when it stops holding: an evaluation written without it deletes the citation an earlier run left.
 
 #### Implementation
 
@@ -557,6 +557,7 @@ The `vdr_evaluations` collector writes one `fedramp_20x_vdr__vdr_evaluation` of 
 | req-aydlette-vdr-bridge-4 | Several CVEs combine to the worst | Implemented |  | `test_several_cves_on_one_finding_combine_to_the_worst` |
 | req-aydlette-vdr-bridge-5 | One evidence node per component | Implemented |  | `test_one_evidence_node_per_component` |
 | req-aydlette-vdr-bridge-6 | One evaluation per open exposure | Implemented | A finding with two open exposures gets two evaluations with the finding's answer; a rated finding with none gets no evaluation and is counted. | `test_one_evaluation_per_open_exposure_and_none_without_one` |
+| req-aydlette-vdr-bridge-7 | A backing that stops holding is withdrawn | Implemented | An evaluation written unbacked deletes its citation of the component's evidence node, so `backed_factors` stops reading the factor as false on the next run, and reads it as false again once reconciliation supports it. | `test_an_evaluation_written_unbacked_withdraws_an_earlier_citation`; `test_a_backing_that_stops_holding_is_withdrawn_on_the_next_run` (grid) |
 
 ### Coverage
 ----

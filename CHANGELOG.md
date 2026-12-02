@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The `vdr_evaluations` collector withdraws a backing that no longer holds. An evaluation written without reconciliation
+  evidence deletes the `CITES_INPUT` edge an earlier run left, so other methods stop reading the component as not
+  internet-reachable.
+
 ## 0.2.0
 
 Moves the plugin to TAP 0.6. Requires TAP 0.6.0 or later, fedramp_20x_vdr 0.4.0, compliance_core 0.9.0 and

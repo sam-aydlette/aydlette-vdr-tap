@@ -113,6 +113,7 @@ Other methods read a factor as the worst case unless its method backs it. This c
 `internet_reachable = false`, when the component is declared internal, Figure 6 finds it consistent, a fresh
 observation found no path, and G4, G5 and G7 pass. The evaluation cites its input for that factor (`CITES_INPUT`): an
 evidence node (`compliance_evidence`, source `aydlette_vdr`, key `reconcile:<component>`) that lists the observations.
+When reconciliation stops supporting it, the next run deletes that citation and the factor reads as the worst case again.
 LEV false, narrowing and deflection are recorded but not backed. The scheme is registered with
 `accepts_evidence=False`, so a person's evidence backs nothing on these evaluations.
 Any method that reads fedramp_20x_vdr evaluations can read these by `evaluation_scheme: aydlette`.
