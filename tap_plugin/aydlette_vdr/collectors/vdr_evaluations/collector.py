@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
@@ -21,6 +22,9 @@ from tap_plugin.fedramp_20x_vdr.exposures import open_exposure_rows
 from ...method.reconcile import ComponentState
 from ...searches.pain import evaluate_rows
 from ...vdr_bridge import build_evaluations
+
+if TYPE_CHECKING:
+    from tap_cares.run_context import CollectionContext
 
 PROFILE_ENV = "AYDLETTE_VDR_PROFILE"
 _SITE_STARTED = "a1e0"
@@ -38,33 +42,40 @@ class VdrEvaluationsCollector(CollectorBase):
     OVERLAP_WITHIN_CONFIGURATION = False
     OVERLAP_ACROSS_CONFIGURATIONS = False
 
-    def run(self) -> None:
+    def run(self, ctx: CollectionContext) -> None:
+        report = ctx.report
+        # A derived run: it reads the grid, not an account, surface or stream of a source system, so it declares no
+        # scopes (req-tap-cares-run-conclusion-2).
+        report.declare_no_scopes()
         profile_id = os.environ.get(PROFILE_ENV, "aydlette-starter")
-        self.record_info(_SITE_STARTED, "RUN_STARTED", f"Evaluating with profile {profile_id}.")
-        self.declare_no_surfaces()
+        report.info(_SITE_STARTED, "RUN_STARTED", f"Evaluating with profile {profile_id}.")
+        ctx.declare_no_surfaces()
         now = datetime.now(UTC)
         states: dict[str, ComponentState] = {}
         rows, block = evaluate_rows(
             {"profile_id": profile_id, "now": now.isoformat()}, deadlines=False, states_sink=states
         )
         if not rows:
-            self.summary = "No open findings: nothing to evaluate."
-            self.record_info(_SITE_NOTHING, "NOTHING_TO_DO", self.summary)
+            summary = "No open findings: nothing to evaluate."
+            report.set_summary(summary)
+            report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary)
             return
         names = {str(k): v for k, v in Entity.objects.filter(pk__in=sorted(states)).values_list("pk", "name")}
         doc, counts = build_evaluations(rows, states, block["profile"], now, open_exposure_rows(), names)
         if not counts["evaluations"]:
-            self.summary = (
+            summary = (
                 f"No open exposures for {counts['no_exposure']} rated findings: nothing to evaluate. Run "
                 "fedramp_20x_vdr:vdr_exposures first."
             )
-            self.record_info(_SITE_NOTHING, "NOTHING_TO_DO", self.summary, message_data=counts)
+            report.set_summary(summary)
+            report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary, message_data=counts)
             return
         doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
-        self.submit_grift(doc)
-        self.summary = (
+        ctx.submit_grift(doc)
+        summary = (
             f"{counts['evaluations']} exposures evaluated (scheme aydlette): {counts['irv']} IRV, {counts['lev']} LEV; "
             f"{counts['backed_unreachable']} not internet-reachable with reconciliation evidence; "
             f"{counts['no_exposure']} rated findings have no open exposure."
         )
-        self.record_info(_SITE_DONE, "BATCH_SUBMITTED", self.summary, message_data=counts)
+        report.set_summary(summary)
+        report.info(_SITE_DONE, "BATCH_SUBMITTED", summary, message_data=counts)

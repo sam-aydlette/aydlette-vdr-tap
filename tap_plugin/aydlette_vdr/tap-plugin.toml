@@ -1,6 +1,6 @@
 manifest_version = "0"
 plugin_version = "0.2.0"
-requires_tap = ">=0.6.0"
+requires_tap = ">=0.7.0"  # the CARES dimension key is tap.cares (tap 0663242)
 slug = "aydlette_vdr"
 name = "Aydlette VDR"
 description = "The vulnerability-evidence method for FedRAMP VDR (samaydlette.com/research/vulnerability-evidence.html): declared exposure and classification reconciled with observations (Figure 6), Figure 7 LEV, a three-layer PAIN with governed profiles, dispositions with review dates, the clock and gates G1-G5 and G7."

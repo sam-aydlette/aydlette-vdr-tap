@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Requires TAP 0.7.0: the run configuration's CARES dimension key is `tap.cares`, and the collector takes the run
+  context (`run(self, ctx)`) and declares no scopes.
 - The `vdr_evaluations` collector withdraws a backing that no longer holds. An evaluation written without reconciliation
   evidence deletes the `CITES_INPUT` edge an earlier run left, so other methods stop reading the component as not
   internet-reachable.
