@@ -18,7 +18,7 @@ aydlette_vdr__declaration = "tap_plugin.aydlette_vdr.models.declaration.Componen
 aydlette_vdr__disposition = "tap_plugin.aydlette_vdr.models.disposition.Disposition"
 aydlette_vdr__finding_facts = "tap_plugin.aydlette_vdr.models.finding_facts.FindingFacts"
 aydlette_vdr__profile = "tap_plugin.aydlette_vdr.models.profile.Profile"
-aydlette_vdr__check_vector = "tap_plugin.aydlette_vdr.models.profile.CheckVector"
+aydlette_vdr__check_record = "tap_plugin.aydlette_vdr.models.profile.CheckRecord"
 aydlette_vdr__observation = "tap_plugin.aydlette_vdr.models.observation.Observation"
 aydlette_vdr__declared_flow = "tap_plugin.aydlette_vdr.models.observation.DeclaredFlow"
 

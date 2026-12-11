@@ -1,0 +1,181 @@
+"""When the flaw is a setting, on a grid: configuration findings whose precondition is checked against other findings.
+
+The chain needs the grid. Holders come from `access` observations, senders from declared flows, and whether one of them
+is LEV comes from evaluating its own findings in the same run, so these run through the Search. The cases each turn on one
+fact: whether something upstream is LEV, whether the holders are known, and whether two findings wait on each other.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+
+NOW = datetime(2026, 11, 18, 12, tzinfo=UTC)
+SOURCE = "settings-fixture"
+
+
+class Grid:
+    """A few hosts as components, each declared, with configuration findings and the check records they read."""
+
+    def __init__(self) -> None:
+        import tap_plugin.fedramp_20x_vdr as vdr_pkg
+
+        from tap_grid.grift import grift_import
+
+        from .. import models as _models  # noqa: F401
+
+        pkg = Path(__file__).resolve().parents[1]
+        for path in (Path(vdr_pkg.__file__).parent / "grift" / "dimension.grift.json",
+                     Path(vdr_pkg.__file__).parent / "grift" / "timeframes.grift.json",
+                     pkg / "grift" / "profiles.grift.json"):  # fmt: skip
+            result = grift_import(json.loads(path.read_text(encoding="utf-8")))
+            assert result.success, (path.name, result.errors)
+        self.ids: dict[str, str] = {}
+        self.vulns: dict[str, str] = {}
+
+    def node(self, etype: str, payload: dict[str, Any], **kw: Any) -> str:
+        from tap_grid.services import create_node
+
+        made = create_node(etype, payload, **kw)
+        assert made.success, (etype, made.errors)
+        return str(made.entity_id)
+
+    def edge(self, a: str, b: str, etype: str) -> None:
+        from tap_grid.models import Entity
+        from tap_grid.services import create_edge
+
+        create_edge(Entity.objects.get(pk=a), Entity.objects.get(pk=b), etype, {})
+
+    def component(self, name: str, intent: str = "internal") -> str:
+        cid = self.node("computing_core__host", {"name": name, "stable_id": name},
+                        dimensions={"tap.computing.host_type": "assert"})  # fmt: skip
+        d = self.node("aydlette_vdr__declaration", {"source": SOURCE, "declaration_key": name, "exposure_intent": intent,
+                                                    "data": ["internal"], "agency_scope": "single"})  # fmt: skip
+        self.edge(d, cid, "DECLARES_COMPONENT__aydlette_vdr")
+        self.ids[name] = cid
+        return cid
+
+    def record(self, check: str, precondition: str) -> None:
+        self.node("aydlette_vdr__check_record", {
+            "check_id": check, "precondition": precondition, "rationale": "fixture", "decided_by": "system owner",
+            "decided_on": (NOW - timedelta(days=1)).date().isoformat(),
+            "review_by": (NOW + timedelta(days=180)).date().isoformat()})  # fmt: skip
+
+    def finding(self, on: str, check: str) -> str:
+        fid = self.node("compliance_core__compliance_finding", {
+            "source": SOURCE, "source_key": f"{on}|{check}", "name": f"{check} on {on}", "status": "open",
+            "first_detected_at": (NOW - timedelta(days=1)).isoformat()})  # fmt: skip
+        self.edge(self.ids[on], fid, "CARRIES_COMPLIANCE_FINDING__compliance_core")
+        if check not in self.vulns:
+            self.vulns[check] = self.node("compliance_core__compliance_vulnerability", {"vuln_id": check})
+        self.edge(fid, self.vulns[check], "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core")
+        self.ids[f"{on}|{check}"] = fid
+        return fid
+
+    def holds(self, holder: str | None, target: str) -> None:
+        """An inside-out access observation: `holder` holds access to `target`, or, with None, nobody does."""
+        o = self.node("aydlette_vdr__observation", {
+            "source": SOURCE, "observation_key": f"{target}|access|{holder}", "observer": "inside-out", "kind": "access",
+            "path_found": holder is not None, "observed_at": (NOW - timedelta(hours=1)).isoformat(),
+            "method": "fixture", "evidence": f"fixture: {holder or 'nobody'} holds access to {target}"})  # fmt: skip
+        self.edge(o, self.ids[target], "OBSERVES_COMPONENT__aydlette_vdr")
+        if holder is not None:
+            self.edge(o, self.ids[holder], "OBSERVES_SENDER__aydlette_vdr")
+
+    def flow(self, sender: str, receiver: str) -> None:
+        f = self.node("aydlette_vdr__declared_flow", {"source": SOURCE, "flow_key": f"{sender}>{receiver}",
+                                                      "carries": ["internal"]})  # fmt: skip
+        self.edge(f, self.ids[sender], "FLOW_SOURCE__aydlette_vdr")
+        self.edge(f, self.ids[receiver], "FLOW_TARGET__aydlette_vdr")
+
+    def rows(self) -> dict[str, dict[str, Any]]:
+        from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain
+
+        out = aydlette_pain(None, {"fedramp_class": "c", "now": NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
+        by_id = {v: k for k, v in self.ids.items()}
+        return {by_id[r["finding_id"]]: r for r in out["rows"]}
+
+
+@pytest.fixture
+def g() -> Grid:
+    grid = Grid()
+    # A public function with a setting an attacker can use by reaching it: LEV by the floor.
+    grid.component("fn", "public-edge")
+    grid.record("chk:OPEN.1", "network")
+    grid.record("chk:KMS.1", "credential")
+    grid.record("chk:LOG.1", "network")
+    return grid
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-18", "req-aydlette-vdr-lev-26")
+def test_t76_a_lev_holder_makes_a_credential_setting_lev_and_the_row_names_it(g: Grid):
+    g.component("role")
+    g.finding("fn", "chk:OPEN.1")
+    g.finding("role", "chk:KMS.1")
+    g.holds("fn", "role")  # the function runs as the role
+    rows = g.rows()
+    assert rows["fn|chk:OPEN.1"]["lev"] and rows["fn|chk:OPEN.1"]["lev_basis"].startswith("floor")
+    kms = rows["role|chk:KMS.1"]
+    assert kms["lev"] and kms["check"]["met_by"] == {"component": g.ids["fn"], "finding": g.ids["fn|chk:OPEN.1"]}
+    assert kms["check"]["checked"] == [g.ids["fn"]] and kms["check"]["record"]["precondition"] == "credential"
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-17")
+def test_t75_with_the_holder_clean_the_same_setting_is_nlev(g: Grid):
+    g.component("role")
+    g.finding("role", "chk:KMS.1")
+    g.holds("fn", "role")  # the function holds the role, but has no open LEV finding
+    kms = g.rows()["role|chk:KMS.1"]
+    assert not kms["lev"] and kms["column"] == "nlev" and kms["check"]["met_by"] is None
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-22")
+def test_t80_a_network_setting_inside_follows_its_senders(g: Grid):
+    g.component("db")
+    g.flow("fn", "db")
+    g.finding("db", "chk:LOG.1")
+    assert not g.rows()["db|chk:LOG.1"]["lev"]  # the sender has no LEV finding
+    g.finding("fn", "chk:OPEN.1")
+    log = g.rows()["db|chk:LOG.1"]
+    assert log["lev"] and log["check"]["met_by"]["component"] == g.ids["fn"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-23")
+def test_t81_holders_the_observers_never_reported_are_lev(g: Grid):
+    g.component("role")
+    g.finding("role", "chk:KMS.1")  # no access observation covers the role
+    kms = g.rows()["role|chk:KMS.1"]
+    assert kms["lev"] and kms["lev_basis"] == "precondition cannot be resolved (fail-safe)"
+    g.holds(None, "role")  # the observer looked and found no holder
+    assert not g.rows()["role|chk:KMS.1"]["lev"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-24")
+def test_t82_two_settings_that_wait_on_each_other_are_both_lev(g: Grid):
+    g.component("a")
+    g.component("b")
+    g.finding("a", "chk:KMS.1")
+    g.finding("b", "chk:KMS.1")
+    g.holds("b", "a")
+    g.holds("a", "b")
+    rows = g.rows()
+    assert rows["a|chk:KMS.1"]["lev"] and rows["b|chk:KMS.1"]["lev"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-18")
+def test_an_undeclared_holder_with_a_lev_finding_makes_a_credential_setting_lev(g: Grid):
+    g.component("role")
+    g.ids["ghost"] = g.node("computing_core__host", {"name": "ghost", "stable_id": "ghost"},
+                            dimensions={"tap.computing.host_type": "assert"})  # fmt: skip
+    g.finding("role", "chk:KMS.1")
+    g.holds("ghost", "role")  # a function nobody declared runs as the role
+    assert not g.rows()["role|chk:KMS.1"]["lev"]  # the holder has no open finding
+    g.finding("ghost", "chk:OPEN.1")  # undeclared: unresolved, so IRV, so LEV by the floor
+    kms = g.rows()["role|chk:KMS.1"]
+    assert kms["lev"] and kms["check"]["met_by"] == {"component": g.ids["ghost"], "finding": g.ids["ghost|chk:OPEN.1"]}

@@ -25,7 +25,8 @@ aydlette-vdr-aws-tap observes every resource type it has a rule for), so this mo
 | findings | resolved to a component | open findings | unresolved |
 | findings | IRV, LEV, impact, needs decided on evidence | finding rows | the fail-safe for that factor |
 | advisories | CVSS vector, KEV status, EPSS, SSVC | rows with an advisory (CVE, GHSA, ...) | High impact; LEV fail-safe; no overlay |
-| checks | a CVSS vector (on the record or a governed check vector) | rows with a check or no record | High impact |
+| checks | a CVSS vector (on the record or a governed check record) | rows with a check or no record | High impact |
+| checks | a check record in force that names a precondition | rows with a check | LEV, the worst case (REQ-LEV-10) |
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .evaluate import EXPOSURE_ORDER, Declaration
+from .evaluate import EXPOSURE_ORDER, NO_CHECK_RECORD, PRECONDITION_UNRESOLVED, PRECONDITIONS, Declaration
 from .reconcile import FLOW, OUTSIDE_IN, ComponentState, Flow, Observation
 
 #: Identifiers of published advisories, which KEV, EPSS, Vulnrichment (SSVC) and NVD (CVSS) key on. Anything else (a
@@ -49,6 +50,8 @@ IRV_FAIL_SAFE = ("unresolved (fail-safe)", "no exposure_intent (G5)")
 LEV_FAIL_SAFE = (
     "no prediction score (fail-safe)",
     "floor: access unknown, read as the worst case",
+    NO_CHECK_RECORD,
+    PRECONDITION_UNRESOLVED,
 )
 AREAS = ("declarations", "observers", "flows", "findings", "advisories", "checks")
 
@@ -214,9 +217,18 @@ def coverage(
     chk = [r for r in rows if not is_advisory(r.get("vuln_id"))]
     add("check_vector", "checks", "A CVSS vector (on the record or a governed check vector)",
         "rows with a check or no vulnerability record",
-        "Impact read as High on C, I and A. A governed check vector (aydlette_vdr__check_vector) supplies one per check.",
+        "Impact read as High on C, I and A. A governed check record (aydlette_vdr__check_record) supplies one per check.",
         ((label(r), bool(r.get("vector_source"))) for r in chk))  # fmt: skip
+    cfg = [r for r in rows if (r.get("check") or {}).get("check_id")]
+    add("check_record", "checks", "A check record in force that names a precondition (REQ-LEV-10)", "rows with a check",
+        "LEV, the worst case. A governed check record (aydlette_vdr__check_record) names one per check.",
+        ((label(r), _record_in_force(r["check"])) for r in cfg))  # fmt: skip
     return checks
+
+
+def _record_in_force(check: Mapping[str, Any]) -> bool:
+    record = check.get("record")
+    return isinstance(record, Mapping) and bool(record.get("in_force")) and record.get("precondition") in PRECONDITIONS
 
 
 def summary(checks: list[Check]) -> dict[str, Any]:

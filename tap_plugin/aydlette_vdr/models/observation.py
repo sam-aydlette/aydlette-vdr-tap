@@ -15,9 +15,10 @@ DATA = ("public", "internal", "pii", "cui")
 
 class Observation(BaseModel):
     """One observer's latest answer for one component: a path from the internet (`internet-path`), a flow from another
-    component (`flow`), or an ingress that takes unauthenticated requests (`unauth-ingress`). The identity is the observer's key for (component, observer, kind), so each run overwrites the
-    node and the node's history is the evidence trail. `OBSERVES_COMPONENT` points at the component (any node); a flow's
-    sender is `OBSERVES_SENDER`.
+    component (`flow`), an ingress that takes unauthenticated requests (`unauth-ingress`), or an identity or service that
+    holds access to it (`access`). The identity is the observer's key for (component, observer, kind), so each run
+    overwrites the node and the node's history is the evidence trail. `OBSERVES_COMPONENT` points at the component (any
+    node); a flow's sender, or the holder of access, is `OBSERVES_SENDER`.
     """
 
     ENTITY_TYPE: ClassVar[str] = "aydlette_vdr__observation"
@@ -59,7 +60,7 @@ class Observation(BaseModel):
     source = c.key(128, "The observer that made it (an adapter). Half of the identity.")
     observation_key = c.key(512, "The observer's key for (component, observer, kind). Other half.")
     observer = c.key(16, "inside-out, outside-in or telemetry.")
-    kind = c.key(16, "internet-path or flow.")
+    kind = c.key(16, "internet-path, flow, unauth-ingress or access.")
     path_found = c.flag("A path (or flow) exists.")
     observed_at = c.opt_datetime("When the observer looked. Older than the freshness window counts as not looked (G7).")
     allowlisted = c.opt_bool("An outside-in probe ran from an allowlisted address (REQ-IRV-11).")

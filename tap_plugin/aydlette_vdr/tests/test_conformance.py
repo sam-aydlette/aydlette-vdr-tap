@@ -13,7 +13,16 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from tap_plugin.aydlette_vdr.method import profile as prof
-from tap_plugin.aydlette_vdr.method.evaluate import Declaration, Disposition, Finding, evaluate
+from tap_plugin.aydlette_vdr.method.evaluate import (
+    NO_CHECK_RECORD,
+    PRECONDITION_UNRESOLVED,
+    Chain,
+    CheckRecord,
+    Declaration,
+    Disposition,
+    Finding,
+    evaluate,
+)
 
 LEVELS = ("N1", "N2", "N3", "N4", "N5")
 NOW = datetime(2026, 11, 18, 12, tzinfo=UTC)
@@ -35,7 +44,7 @@ def P(**over):  # noqa: N802
     return prof.validate({**BASE, **over}, LEVELS)
 
 
-def ev(finding=None, decls=(), disps=(), profile=None, now=NOW):
+def ev(finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=None, chain=None):
     return evaluate(
         finding or Finding("f", first_detected_at=NOW - timedelta(days=1)),
         list(decls),
@@ -45,6 +54,8 @@ def ev(finding=None, decls=(), disps=(), profile=None, now=NOW):
         timeframe_hours=lambda p, c: CLASS_C.get((p, c)),
         max_overdue_hours=MAX_OVERDUE,
         top_level="N5",
+        check_record=check_record,
+        chain=chain,
     )
 
 
@@ -173,6 +184,80 @@ def test_override_never_clears_kev_or_the_floor():
 @pytest.mark.spec("req-aydlette-vdr-lev-4")
 def test_unknown_access_on_a_reachable_finding_is_lev():
     assert ev(F(prediction=0.0), [D()]).lev_basis.startswith("floor: access unknown")
+
+
+# ------------------------------------------------------------------------------------------ When the flaw is a setting
+def setting(**kw):
+    """A configuration finding: its vulnerability record is a check, so it has no score, catalog entry or vector."""
+    return F(check_id="chk:S3.9", **kw)
+
+
+def record(precondition, **kw):
+    kw.setdefault("decided_by", "system owner")
+    kw.setdefault("decided_on", TODAY - timedelta(days=1))
+    kw.setdefault("review_by", TODAY + timedelta(days=180))
+    return CheckRecord("chk:S3.9", precondition, **kw)
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-17")
+def test_t75_a_credential_setting_with_no_lev_holder_is_nlev_and_publishes_its_record():
+    e = ev(setting(), [D("internal")], check_record=record("credential"), chain=Chain(("role",), {}))
+    assert not e.lev and e.column == "nlev"
+    assert e.check["record"]["precondition"] == "credential" and e.check["record"]["in_force"]
+    assert e.check["record"]["decided_on"] == (TODAY - timedelta(days=1)).isoformat()
+    assert e.check["checked"] == ["role"] and e.check["met_by"] is None
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-19")
+def test_t77_a_check_with_no_record_is_lev():
+    e = ev(setting(), [D("internal")], chain=Chain((), {}))
+    assert e.lev and e.lev_basis == NO_CHECK_RECORD and e.check["record"] == "not recorded"
+    proposal = record("credential", decided_by=None, decided_on=None)  # a proposal is not in force
+    assert ev(setting(), [D("internal")], check_record=proposal, chain=Chain((), {})).lev_basis == NO_CHECK_RECORD
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-20")
+def test_t78_a_check_record_lapses_at_review_by():
+    live = ev(setting(), [D("internal")], check_record=record("account"), chain=Chain(("user",), {}))
+    lapsed = ev(setting(), [D("internal")], check_record=record("account", review_by=TODAY - timedelta(days=1)),
+                chain=Chain(("user",), {}))  # fmt: skip
+    assert not live.lev
+    assert lapsed.lev and lapsed.lev_basis == NO_CHECK_RECORD and not lapsed.check["record"]["in_force"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-21")
+def test_t79_a_network_setting_on_a_reachable_component_is_the_floor_and_no_override_clears_it():
+    e = ev(setting(), [D("public-backed")], [disp("lev_override")], check_record=record("network"),
+           chain=Chain((), {}))  # fmt: skip
+    assert e.irv and e.lev and e.lev_basis.startswith("floor")
+    # Below the floor the override applies, as in Figure 7.
+    below = ev(setting(), [D("internal")], [disp("lev_override")], check_record=record("credential"),
+               chain=Chain(("role",), {"role": ("other",)}))  # fmt: skip
+    assert not below.lev and below.lev_basis.startswith("override")
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-23")
+def test_t81_holders_that_cannot_be_resolved_are_lev():
+    e = ev(setting(), [D("internal")], check_record=record("credential"), chain=Chain(None, {}))
+    assert e.lev and e.lev_basis == PRECONDITION_UNRESOLVED
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-25")
+def test_t83_observed_exploitation_of_a_setting_is_lev():
+    e = ev(setting(exploitation_observed=True), [D("internal")], check_record=record("credential"),
+           chain=Chain(("role",), {}))  # fmt: skip
+    assert e.lev and e.lev_basis == "exploitation observed"
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-26")
+def test_a_setting_publishes_the_finding_that_met_its_precondition():
+    e = ev(setting(), [D("internal")], check_record=record("credential"),
+           chain=Chain(("role", "user"), {"user": ("f-user",)}))  # fmt: skip
+    assert e.lev and e.check["met_by"] == {"component": "user", "finding": "f-user"}
+    assert e.check["checked"] == ["role", "user"] and "f-user" in e.lev_basis
+    # A finding never meets its own precondition.
+    assert not ev(setting(), [D("internal")], check_record=record("credential"),
+                  chain=Chain(("role",), {"role": ("f",)})).lev  # fmt: skip
 
 
 OVERLAY = {"ssvc_overlay": {"automatable_floor": True, "poc_check": True}}

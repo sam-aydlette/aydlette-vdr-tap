@@ -3,7 +3,8 @@ Django-free, so the conformance tests (Appendix B) run on it directly and a prov
 
 Each decision returns its value and its basis, the reason a reader can check by hand. Every absent input reads as the worst
 case: an unresolved finding is reachable and takes the fail-safe classification (REQ-IRV-6, REQ-PAI-6), a missing score is
-likely exploitable (Figure 7), a missing vector and severity is total impact (REQ-PAI-7), a missing scope is multi-agency
+likely exploitable (Figure 7), as is a configuration check with no record in force or a precondition that cannot be
+resolved (REQ-LEV-10, -11), a missing vector and severity is total impact (REQ-PAI-7), a missing scope is multi-agency
 (REQ-PAI-3) and an unknown fix state is fixable (REQ-VD-2).
 
 Reconciliation (method/reconcile.py) runs first and hands its results in on the declaration: undeclared exposure (G4),
@@ -45,6 +46,14 @@ KINDS: tuple[str, ...] = (
     FALSE_POSITIVE, FULLY_MITIGATED, MITIGATED, NARROWING, DEFLECTION, LEV_OVERRIDE,
     VENDOR_DEPENDENCY, RISK_ACCEPTED, OPERATIONAL_REQUIREMENT,
 )  # fmt: skip
+
+# A configuration check's precondition (REQ-LEV-10): what an attacker must already have before the setting helps them.
+NETWORK = "network"  # reaching the component is enough
+CREDENTIAL = "credential"  # a credential or role with access to the component
+ACCOUNT = "account"  # control of an identity in the account or its pipeline
+PRECONDITIONS: tuple[str, ...] = (NETWORK, CREDENTIAL, ACCOUNT)
+NO_CHECK_RECORD = "no check record in force (fail-safe)"
+PRECONDITION_UNRESOLVED = "precondition cannot be resolved (fail-safe)"
 
 
 # --------------------------------------------------------------------------------------------------------------- inputs
@@ -110,6 +119,27 @@ class Finding:
     fix_state: str | None = None  # available | none_planned | pending; None is unknown, which counts as available
     deployed_version: str | None = None
     non_machine: bool = False  # a finding on a process that touches no machine-based resource (REQ-SRC-3)
+    check_id: str | None = None  # a configuration finding's check (REQ-LEV-9); None for an advisory or no record
+
+
+@dataclass(frozen=True)
+class CheckRecord:
+    """A governed record for a configuration check (REQ-LEV-10). Without decided_by and decided_on it is a proposal."""
+
+    check_id: str
+    precondition: str | None = None  # network | credential | account; None: no precondition decided
+    decided_by: str | None = None
+    decided_on: date | None = None
+    review_by: date | None = None
+
+
+@dataclass(frozen=True)
+class Chain:
+    """What a configuration finding's precondition is checked against (REQ-LEV-11): the upstream components, None when
+    they cannot be resolved, and the open LEV findings each of them carries."""
+
+    components: tuple[str, ...] | None
+    lev_findings: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 # -------------------------------------------------------------------------------------------------------- declarations
@@ -338,6 +368,71 @@ def lev(
     return True, "no prediction score (fail-safe)"
 
 
+def check_record_state(r: CheckRecord, today: date) -> tuple[bool, str]:
+    """Whether a check record is in force (REQ-LEV-10): decided by a named person on a date, and not past review_by."""
+    if not (r.decided_by and r.decided_on):
+        return False, "a proposal: no decided_by and decided_on"
+    if r.review_by is None:
+        return False, "no review_by"
+    if r.review_by < today:
+        return False, f"past review_by {r.review_by.isoformat()}"
+    return True, "in force"
+
+
+def lev_setting(
+    finding: Finding,
+    irv_value: bool,
+    record: CheckRecord | None,
+    in_force: dict[str, Disposition],
+    chain: Chain | None,
+    today: date,
+) -> tuple[bool, str, dict[str, Any]]:
+    """LEV for a configuration finding, as "When the flaw is a setting" decides it, first match deciding (REQ-LEV-9).
+
+    Returns the value, the basis and the block that publishes the record and the chain (REQ-LEV-12). The floor comes
+    before the override, as in Figure 7, so no override clears a setting an attacker can use by reaching it. Every reason
+    to say LEV is tested before the one reason not to: a precondition nothing upstream meets.
+    """
+    state = check_record_state(record, today) if record is not None else (False, "no record")
+    block: dict[str, Any] = {
+        "check_id": finding.check_id,
+        "record": NOT_RECORDED
+        if record is None
+        else {
+            "precondition": record.precondition or NOT_RECORDED,
+            "decided_by": record.decided_by or NOT_RECORDED,
+            "decided_on": record.decided_on.isoformat() if record.decided_on else NOT_RECORDED,
+            "review_by": record.review_by.isoformat() if record.review_by else NOT_RECORDED,
+            "in_force": state[0],
+            "state": state[1],
+        },
+        "precondition": None,
+        "checked": None,
+        "met_by": None,
+    }
+    precondition = record.precondition if record is not None and state[0] else None
+    if FULLY_MITIGATED in in_force:
+        return False, "fully mitigated (FRD-LEV)", block
+    if finding.exploitation_observed or finding.ssvc_exploitation == "active":
+        return True, "exploitation observed", block
+    if precondition == NETWORK and irv_value:
+        return True, "floor: reachable, and reaching it is enough (FRD-LEV)", block
+    if LEV_OVERRIDE in in_force:
+        return False, f"override {in_force[LEV_OVERRIDE].disposition_id} (REQ-LEV-4)", block
+    if precondition not in PRECONDITIONS:
+        return True, NO_CHECK_RECORD, block
+    block["precondition"] = precondition
+    if chain is None or chain.components is None:
+        return True, PRECONDITION_UNRESOLVED, block
+    block["checked"] = list(chain.components)
+    for component in chain.components:
+        others = [f for f in chain.lev_findings.get(component, ()) if f != finding.finding_id]
+        if others:
+            block["met_by"] = {"component": component, "finding": others[0]}
+            return True, f"{precondition} precondition met: LEV finding {others[0]} on {component}", block
+    return False, f"{precondition} precondition: nothing upstream has an open LEV finding", block
+
+
 # --------------------------------------------------------------------------------------------------------------- impact
 def technical_impact(finding: Finding, v: vec.Vector | None, profile: dict[str, Any]) -> tuple[str, str]:
     """REQ-PAI-7. Under the overlay a recorded Technical Impact takes the vector's place."""
@@ -413,6 +508,7 @@ class Evaluation:
     declared_by: dict[str, str] = field(default_factory=dict)
     prediction: dict[str, Any] = field(default_factory=dict)
     environmental: dict[str, Any] = field(default_factory=dict)
+    check: dict[str, Any] = field(default_factory=dict)  # a configuration finding's record and chain (REQ-LEV-12)
 
     def as_row(self) -> dict[str, Any]:
         row = dict(self.__dict__)
@@ -438,9 +534,12 @@ def evaluate(
     timeframe_hours: Any,
     max_overdue_hours: int | None,
     top_level: str,
+    check_record: CheckRecord | None = None,
+    chain: Chain | None = None,
 ) -> Evaluation:
     """Evaluate one finding. `timeframe_hours(pain, column)` returns hours or None (no timeframe, as for N1);
-    `profile` is a validated profile. `top_level` is the scale's highest level, for G2."""
+    `profile` is a validated profile. `top_level` is the scale's highest level, for G2. A configuration finding
+    (`finding.check_id` set) reads its `check_record` and the `chain` its precondition is checked against."""
     today = now.date()
     decl = merge_declarations(decls)
     resolved = decl is not None
@@ -472,7 +571,11 @@ def evaluate(
 
     finding, v, env = environmental(finding, vec.parse(finding.cvss_vector), decl)
     irv_value, irv_basis = irv(finding, decl, resolved, in_force)
-    lev_value, lev_basis = lev(finding, irv_value, v, profile, in_force)
+    check: dict[str, Any] = {}
+    if finding.check_id is not None:
+        lev_value, lev_basis, check = lev_setting(finding, irv_value, check_record, in_force, chain, today)
+    else:
+        lev_value, lev_basis = lev(finding, irv_value, v, profile, in_force)
     need, scope, needs_basis = needs(decl, profile)
     ti, ti_basis = technical_impact(finding, v, profile)
     if FULLY_MITIGATED in in_force:
@@ -567,4 +670,5 @@ def evaluate(
             "model": finding.prediction_model or NOT_RECORDED,
         },
         environmental=env,
+        check=check,
     )  # fmt: skip

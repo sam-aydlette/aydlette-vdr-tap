@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Configuration findings get LEV from the paper's "When the flaw is a setting" (REQ-LEV-9 to -12, T75 to T83). Each
+  check's governed record names its precondition, network, credential or account, and the precondition is checked
+  against the holders, senders and identities the grid shows. A check with no record in force stays LEV.
+- `aydlette_vdr__check_vector` is now `aydlette_vdr__check_record`, with a `precondition` field and an optional vector.
+  Migration `0002_check_record` drops the old table, so re-enter any check vectors as check records. A record now needs
+  a `review_by` to be in force.
+- A new observation kind, `access`, says which identity or service holds access to a component.
+- The chain counts a LEV finding on every node that carries it, declared or not, so an undeclared holder or sender
+  with a LEV finding meets the precondition.
+- The spec quotes the paper as published at samaydlette.com `74db8b7`.
 - Requires TAP 0.7.0: the run configuration's CARES dimension key is `tap.cares`, and the collector takes the run
   context (`run(self, ctx)`) and declares no scopes.
 - The `vdr_evaluations` collector withdraws a backing that no longer holds. An evaluation written without reconciliation

@@ -85,13 +85,29 @@ def test_fail_safe_factors_are_counted_per_row():
 @pytest.mark.spec("req-aydlette-vdr-coverage-7")
 def test_advisory_feeds_apply_only_to_advisories_and_checks_need_a_vector():
     rows = [row("f1", "CVE-2026-12345"), row("f2", "samsite-check:checkov:CKV_AWS_117", vector_source=None),
-            row("f3", None, vector_source="check-vector (decided by sam on 2026-11-19)")]  # fmt: skip
+            row("f3", None, vector_source="check-record (decided by sam on 2026-11-19)")]  # fmt: skip
     vulns = {"CVE-2026-12345": {"cvss_vector": "CVSS:3.1/AV:N", "kev": False, "epss_score": None,
                                 "ssvc_exploitation": "none"}}  # fmt: skip
     c = run([D("a")], rows=rows, vulns=vulns)
     assert c["advisory_kev"].total == 1 and c["advisory_kev"].covered == 1
     assert c["advisory_epss"].missing == ("f1 [CVE-2026-12345]",)
     assert (c["check_vector"].total, c["check_vector"].missing) == (2, ("f2 [samsite-check:checkov:CKV_AWS_117]",))
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-19")
+def test_t77_a_check_with_no_record_in_force_is_a_coverage_gap():
+    in_force = {"precondition": "credential", "in_force": True}
+    rows = [{**row("f1", "aws-securityhub:S3.9", lev_basis="credential precondition: nothing upstream has an open "
+                   "LEV finding"), "check": {"check_id": "aws-securityhub:S3.9", "record": in_force}},
+            {**row("f2", "aws-securityhub:IAM.19", lev_basis="no check record in force (fail-safe)"),
+             "check": {"check_id": "aws-securityhub:IAM.19", "record": "not recorded"}},
+            {**row("f3", "aws-securityhub:KMS.1", lev_basis="no check record in force (fail-safe)"),
+             "check": {"check_id": "aws-securityhub:KMS.1", "record": {**in_force, "in_force": False}}},
+            row("f4", "CVE-2026-12345")]  # fmt: skip
+    c = run([D("a")], rows=rows)
+    assert (c["check_record"].covered, c["check_record"].total) == (1, 3)
+    assert c["check_record"].missing == ("f2 [aws-securityhub:IAM.19]", "f3 [aws-securityhub:KMS.1]")
+    assert c["lev_on_evidence"].missing == ("f2 [aws-securityhub:IAM.19]", "f3 [aws-securityhub:KMS.1]")
 
 
 @pytest.mark.spec("req-aydlette-vdr-coverage-8")

@@ -10,6 +10,11 @@ A finding resolves to a component by the grid's own edges, the shared identifier
 that carry it (`CARRIES_COMPLIANCE_FINDING`), else, for a package finding, the declarations on its owner, container and
 programs as `fedramp_20x_vdr`'s reach names them. Several declarations merge to the most exposed and most sensitive. No
 declaration is unresolved: IRV, the fail-safe classification, queued.
+
+A configuration finding (its vulnerability record is a check, not an advisory) takes LEV from its check record and the
+precondition chain (REQ-LEV-9 to -11). Whether a precondition is met depends on other findings' LEV, so the chain is
+settled by iteration: every chained finding starts LEV and becomes NLEV only once nothing upstream is LEV. Findings that
+each meet the other's precondition never get there, so a cycle stays LEV.
 """
 
 from __future__ import annotations
@@ -32,7 +37,8 @@ from tap_grid.models import Search
 from ..method import evaluate as m
 from ..method import profile as prof
 from ..method import reconcile as rc
-from ..models import CheckVector, ComponentDeclaration, DeclaredFlow, Disposition, FindingFacts, Observation, Profile
+from ..method.coverage import is_advisory
+from ..models import CheckRecord, ComponentDeclaration, DeclaredFlow, Disposition, FindingFacts, Observation, Profile
 from .schema import INPUT_SCHEMA, RECONCILE_INPUT_SCHEMA
 
 CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
@@ -134,11 +140,17 @@ def _disposition(row: Disposition) -> m.Disposition:
     )  # fmt: skip
 
 
-def _check_vectors(today: Any, *, db_alias: str) -> dict[str, CheckVector]:
-    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, CheckVector, db_alias=db_alias)
+def _check_records(*, db_alias: str) -> dict[str, tuple[m.CheckRecord, str]]:
+    """Every check record, proposals and lapsed ones included (the method publishes their state), with its vector."""
+    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, CheckRecord, db_alias=db_alias)
     return {
-        r.check_id: r for r in rel if r.decided_by and r.decided_on and (r.review_by is None or r.review_by >= today)
-    }
+        r.check_id: (
+            m.CheckRecord(check_id=r.check_id, precondition=r.precondition, decided_by=r.decided_by,
+                          decided_on=r.decided_on, review_by=r.review_by),
+            r.vector or "",
+        )
+        for r in rel
+    }  # fmt: skip
 
 
 def load_reconcile_inputs(
@@ -228,7 +240,10 @@ def evaluate_rows(
         carriers[f].add(carrier)
 
     # Declarations by the node they declare, reconciled with the observations (Figure 6) before any finding is evaluated.
-    states, merged_decls = reconcile_components(p, profile, now, db_alias=db_alias)
+    merged_decls, observations, flows = load_reconcile_inputs(p, db_alias=db_alias)
+    freshness = profile.get("observer_freshness_hours", 24)
+    states = rc.reconcile(merged_decls, observations, flows, now=now, freshness_hours=freshness)
+    access = rc.access(observations, flows, now=now, freshness_hours=freshness)
     if states_sink is not None:
         states_sink.update(states)
     declared: dict[str, list[m.Declaration]] = defaultdict(list)
@@ -268,7 +283,7 @@ def evaluate_rows(
         if d in disp_rows:
             disps_of[f].append(_disposition(disp_rows[d]))
 
-    check_vectors = _check_vectors(now.date(), db_alias=db_alias)
+    check_records = _check_records(db_alias=db_alias)
     max_overdue = acceptance_hours(db_alias=db_alias)
 
     def timeframe(level: str, column: str) -> int | None:
@@ -276,7 +291,8 @@ def evaluate_rows(
             return None
         return deadline_hours(p["fedramp_class"], level, column, db_alias=db_alias)
 
-    rows: list[dict[str, Any]] = []
+    # Each (finding, vulnerability) pair with everything evaluate() reads but the chain.
+    items: list[dict[str, Any]] = []
     for fid in ids:
         f = findings[fid]
         decl_list = [d for c in sorted(carriers[fid]) for d in declared.get(c, [])]
@@ -291,9 +307,11 @@ def evaluate_rows(
             vector, vector_source = (
                 (vuln.cvss_vector, "record") if vuln is not None and vuln.cvss_vector else (None, None)
             )
-            cv = check_vectors.get(vuln.vuln_id) if vuln is not None else None
-            if vector is None and cv is not None:
-                vector, vector_source = cv.vector, f"check-vector (decided by {cv.decided_by} on {cv.decided_on})"
+            check_id = vuln.vuln_id if vuln is not None and not is_advisory(vuln.vuln_id) else None
+            record, record_vector = check_records.get(check_id, (None, "")) if check_id else (None, "")
+            if vector is None and record is not None and record_vector and m.check_record_state(record, now.date())[0]:
+                vector = record_vector
+                vector_source = f"check-record (decided by {record.decided_by} on {record.decided_on})"
             finding = m.Finding(
                 finding_id=fid,
                 status=f.status,
@@ -320,21 +338,65 @@ def evaluate_rows(
                 fix_state=facts.fix_state if facts else None,
                 deployed_version=facts.deployed_version if facts else None,
                 non_machine=bool(facts and facts.non_machine),
+                check_id=check_id,
             )
-            e = m.evaluate(
-                finding, decl_list, disps_of.get(fid, []), profile, now=now, timeframe_hours=timeframe,
-                max_overdue_hours=max_overdue, top_level=LEVELS[-1],
-            )  # fmt: skip
-            row = e.as_row()
-            row.update(
-                finding=f.name or f.source_key,
-                finding_source=f.source,
-                source_key=f.source_key,
-                vuln_id=vuln.vuln_id if vuln is not None else None,
-                vector_source=vector_source,
-                resolved_via=via,
-            )
-            rows.append(row)
+            components = tuple(sorted({d.component_id for d in decl_list}))
+            # Where the finding sits, declared or not: a holder or sender with no declaration still meets a
+            # precondition with its LEV findings.
+            on = {*components, *carriers[fid], *(reach[fid] if via != "carrier" else ())}
+            items.append({
+                "f": f, "fid": fid, "via": via, "vuln": vuln, "vector_source": vector_source, "finding": finding,
+                "decls": decl_list, "record": record, "components": components, "on": on,
+                "upstream": rc.upstream(access, record.precondition, components) if record is not None else None,
+            })  # fmt: skip
+
+    def run(item: dict[str, Any], lev_on: dict[str, set[str]]) -> m.Evaluation:
+        up = item["upstream"]
+        chain = m.Chain(
+            components=up,
+            lev_findings={c: tuple(sorted(lev_on.get(c, ()))) for c in up or ()},
+        )
+        return m.evaluate(
+            item["finding"], item["decls"], disps_of.get(item["fid"], []), profile, now=now, timeframe_hours=timeframe,
+            max_overdue_hours=max_overdue, top_level=LEVELS[-1], check_record=item["record"], chain=chain,
+        )  # fmt: skip
+
+    def lev_by_component(evals: list[m.Evaluation]) -> dict[str, set[str]]:
+        out: dict[str, set[str]] = defaultdict(set)
+        for item, e in zip(items, evals, strict=True):
+            if e.lev:
+                for c in item["on"]:
+                    out[c].add(item["fid"])
+        return out
+
+    # The chain, to its greatest fixed point: start with every finding LEV, then re-evaluate until nothing changes. Each
+    # round can only turn LEV into NLEV, so it ends within one round per finding.
+    everyone: dict[str, set[str]] = defaultdict(set)
+    for item in items:
+        for c in item["on"]:
+            everyone[c].add(item["fid"])
+    evals = [run(item, everyone) for item in items]
+    for _ in range(len(items)):
+        lev_on = lev_by_component(evals)
+        again = [run(item, lev_on) if item["finding"].check_id else e for item, e in zip(items, evals, strict=True)]
+        if [e.lev for e in again] == [e.lev for e in evals]:
+            evals = again
+            break
+        evals = again
+
+    rows: list[dict[str, Any]] = []
+    for item, e in zip(items, evals, strict=True):
+        f, vuln = item["f"], item["vuln"]
+        row = e.as_row()
+        row.update(
+            finding=f.name or f.source_key,
+            finding_source=f.source,
+            source_key=f.source_key,
+            vuln_id=vuln.vuln_id if vuln is not None else None,
+            vector_source=item["vector_source"],
+            resolved_via=item["via"],
+        )
+        rows.append(row)
     block = {
         "method": "vulnerability-evidence (samaydlette.com/research/vulnerability-evidence.html)",
         "profile": profile_block,

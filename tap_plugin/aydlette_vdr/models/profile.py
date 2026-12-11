@@ -1,4 +1,5 @@
-"""Governed profile and governed check vector: the provider's published choices (REQ-GOV-1, REQ-LEV-2, REQ-PAI-4)."""
+"""Governed profile and governed check record: the provider's published choices (REQ-GOV-1, REQ-LEV-2, REQ-LEV-10,
+REQ-PAI-4)."""
 
 from typing import Any, ClassVar
 
@@ -6,6 +7,7 @@ from django.db import models
 
 from tap_grid.models import BaseModel
 
+from ..method.evaluate import PRECONDITIONS
 from . import _common as c
 
 
@@ -50,44 +52,53 @@ class Profile(BaseModel):
         return self.get_name()
 
 
-class CheckVector(BaseModel):
-    """A governed severity vector for a check that has none (a configuration check), decided once by a named person and
-    reviewed by a date. It applies to every finding whose vulnerability record's `vuln_id` equals `check_id`. A record
-    without decided_by and decided_on is a proposal, and one past review_by has lapsed: neither is in force.
+class CheckRecord(BaseModel):
+    """A governed record for a configuration check, decided once by a named person and reviewed by a date (REQ-LEV-10).
+    It applies to every finding whose vulnerability record's `vuln_id` equals `check_id`. It names the check's
+    precondition, what an attacker must already have before the setting helps them, and may carry a severity vector for
+    a check that has none. A record without decided_by and decided_on is a proposal, and one past review_by has lapsed:
+    neither is in force.
     """
 
-    ENTITY_TYPE: ClassVar[str] = "aydlette_vdr__check_vector"
+    ENTITY_TYPE: ClassVar[str] = "aydlette_vdr__check_record"
     NATURAL_KEY: ClassVar[tuple[str, ...]] = ("check_id",)
-    ENTITY_NAME: ClassVar[str] = "Check Vector"
-    ENTITY_DESCRIPTION: ClassVar[str] = "A governed CVSS vector for a configuration check that carries none."
-    ENTITY_ICON: ClassVar[str] = "check-vector"
+    ENTITY_NAME: ClassVar[str] = "Check Record"
+    ENTITY_DESCRIPTION: ClassVar[str] = (
+        "A governed record for a configuration check: its precondition (network, credential or account) and, for a "
+        "check that carries none, a CVSS vector."
+    )
+    ENTITY_ICON: ClassVar[str] = "check-record"
     DEFAULT_DIMENSIONS: ClassVar[dict[str, str]] = c.DIMENSIONS
     OUTBOUND_EDGES: ClassVar[list[dict[str, Any]]] = []
     INBOUND_EDGES: ClassVar[list[dict[str, Any]]] = []
 
     FIELD_CRUD_SCHEMA: ClassVar[dict[str, Any]] = {
         "check_id": {"type": "string", "minLength": 1, "maxLength": 512},
-        "vector": {"type": "string", "minLength": 1},
+        "precondition": c.enum(*PRECONDITIONS),
+        "vector": c.OPT_STR,
         "rationale": c.OPT_STR,
         "decided_by": c.OPT_STR,
         "decided_on": c.OPT_DATE,
         "review_by": c.OPT_DATE,
     }
     FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = c.validation(FIELD_CRUD_SCHEMA)
-    CREATE_REQUIRED: ClassVar[list[str]] = ["check_id", "vector"]
+    CREATE_REQUIRED: ClassVar[list[str]] = ["check_id"]
 
     check_id = c.key(512, "The vuln_id of the check's vulnerability record. The identity.")
-    vector = models.CharField(max_length=255, blank=True, default="", help_text="A complete CVSS 3.x or 4.0 vector.")
-    rationale = c.opt_char(2000, "Why this vector.")
+    precondition = c.opt_char(16, "network, credential or account (REQ-LEV-10). Null: no precondition decided.")
+    vector = models.CharField(
+        max_length=255, blank=True, default="", help_text="A complete CVSS 3.x or 4.0 vector, or empty."
+    )
+    rationale = c.opt_char(2000, "Why this precondition and vector.")
     decided_by = c.opt_char(255, "Who decided. Null = a proposal, not in force.")
     decided_on = c.opt_date("When. Null = a proposal, not in force.")
     review_by = c.opt_date("When it lapses.")
 
     class Meta(BaseModel.Meta):
-        db_table = "aydlette_vdr__check_vector"
+        db_table = "aydlette_vdr__check_record"
 
     def get_name(self) -> str:
-        return f"Check vector {self.check_id}"
+        return f"Check record {self.check_id}"
 
     def __str__(self) -> str:
         return self.get_name()

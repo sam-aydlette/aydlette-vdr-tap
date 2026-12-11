@@ -18,7 +18,7 @@ FedRAMP's VDR rules turn on three answers per finding: is it reachable from the 
 The method is the paper's; this plugin is one implementation of it. The pure core (`method/`) has no TAP or Django import, so the Appendix B conformance tests run on it directly and a provider can run it outside TAP.
 
 **Provenance markers.**
-- *Documented:* Appendix A (requirements) and Appendix B (conformance tests) of the paper, as published at samaydlette.com commit `43adaac` (2026-11-16). Requirement text below is quoted from it.
+- *Documented:* Appendix A (requirements) and Appendix B (conformance tests) of the paper, as published at samaydlette.com commit `74db8b7` (2026-12-10). Requirement text below is quoted from it.
 - *Observed:* the r20x TAP session running samaydlette.com's aws_core sweep (2026-11-18 and 2026-11-19).
 - *Designed:* the plugin's own features (Searches, the fedramp_20x_vdr bridge, coverage).
 
@@ -34,7 +34,7 @@ The method is the paper's; this plugin is one implementation of it. The pure cor
 
 ## Reading This Spec
 
-Each requirement groups the paper's requirements for one part of the method. Its acceptance criteria are the paper's Appendix B tests (`T1` to `T74`) and, where no Appendix B test covers a requirement, a criterion named for that requirement. An acceptance criterion's status is `Implemented` only when a test cites it with `@pytest.mark.spec`. `In Development` means built but not yet tested, `Backlog` means not built, and `Proposed` means a human act or a live drill rather than a unit test. A requirement is `Implemented` only when all its criteria are.
+Each requirement groups the paper's requirements for one part of the method. Its acceptance criteria are the paper's Appendix B tests (`T1` to `T83`) and, where no Appendix B test covers a requirement, a criterion named for that requirement. An acceptance criterion's status is `Implemented` only when a test cites it with `@pytest.mark.spec`. `In Development` means built but not yet tested, `Backlog` means not built, and `Proposed` means a human act or a live drill rather than a unit test. A requirement is `Implemented` only when all its criteria are.
 
 ## Requirements
 
@@ -151,7 +151,7 @@ RID: `req-aydlette-vdr-reconcile`
 
 Status: `Implemented`
 
-Reconciliation compares each declared component with the observations: whether an inside-out, outside-in or telemetry observer found a path from the internet, and which flows it saw. It is vendor-neutral: an observation is a node with an observer, a kind (`internet-path` or `flow`), a target, a result, a time and its evidence. Figure 6 assigns each component a cell. An observed path into an internal or public-backed component is undeclared exposure and fails G4; a public component with no path is over-declared and queued. Declared flows must state what they carry (REQ-PAI-5). A component without a fresh inside-out observation, or a public-edge component without a fresh outside-in one, fails G7. The observers' schedule (REQ-IRV-3) belongs to whoever runs the collectors; the method enforces it through freshness.
+Reconciliation compares each declared component with the observations: whether an inside-out, outside-in or telemetry observer found a path from the internet, and which flows it saw. It is vendor-neutral: an observation is a node with an observer, a kind (`internet-path`, `flow`, `unauth-ingress` or `access`), a target, a result, a time and its evidence. An `access` observation names an identity or service that holds access to a component, or, with no sender and no path, says the observer found none; reconciliation does not read it, and LEV for configuration findings does. Figure 6 assigns each component a cell. An observed path into an internal or public-backed component is undeclared exposure and fails G4; a public component with no path is over-declared and queued. Declared flows must state what they carry (REQ-PAI-5). A component without a fresh inside-out observation, or a public-edge component without a fresh outside-in one, fails G7. The observers' schedule (REQ-IRV-3) belongs to whoever runs the collectors; the method enforces it through freshness.
 
 #### From the paper
 
@@ -227,6 +227,8 @@ Status: `In Development`
 
 LEV is decided by Figure 7, each check independent and the first match deciding: fully mitigated, known exploited (KEV), exploitation observed, the FRD-LEV floor, a governed override, the prediction score against θ, and otherwise LEV (fail-safe). The SSVC overlay replaces the floor with its Automatable form and adds the proof-of-concept check; it is all or nothing. The inputs come from the vulnerability record (KEV, EPSS, SSVC from CISA Vulnrichment, as vuln_mosaic fills them) or from the plugin's `finding_facts`.
 
+A configuration finding, one with no advisory, is decided by the paper's "When the flaw is a setting" instead: fully mitigated, exploitation observed, the floor (a `network` precondition on an IRV component, which no override clears), a governed override, then the governed check record for its check. No record in force is LEV. Otherwise a `network` precondition is LEV when a sender has an open LEV finding. A `credential` precondition is LEV when a holder of access to the component has one, and an `account` precondition is LEV when any identity in the account has one. Holders, senders and identities that cannot be resolved read as LEV, and so does a cycle.
+
 #### From the paper
 
 - **REQ-LEV-1** (beyond CR26): LEV MUST be computed as in Figure 7, or as the SSVC overlay changes it, each check independent, first match deciding.
@@ -237,10 +239,14 @@ LEV is decided by Figure 7, each check independent and the first match deciding:
 - **REQ-LEV-6** (beyond CR26): Under the SSVC overlay, a finding with a public proof of concept that is automatable MUST be LEV, whether or not it is IRV.
 - **REQ-LEV-7**: Under the SSVC overlay, the floor MUST read Automatable where it is recorded and the severity vector where it is not. Where neither exists, the finding MUST be treated as automatable (VER-EVA-AIA).
 - **REQ-LEV-8**: A provider that uses the SSVC overlay MUST apply both of its changes to every finding and MUST name the overlay in each output’s methodology block.
+- **REQ-LEV-9** (beyond CR26): A configuration finding, one with no advisory, MUST be decided by the checks in "When the flaw is a setting", each check independent, first match deciding.
+- **REQ-LEV-10** (beyond CR26): A configuration check MAY be read as having a precondition only through a published check record that carries the precondition (network, credential or account), its justification, decided_by, decided_on and review_by. The record MUST lapse at review_by. A finding whose check has no record in force MUST be LEV.
+- **REQ-LEV-11** (beyond CR26): A precondition MUST be checked against the grid. A finding whose precondition is met by an open LEV finding, or whose holders, senders or identities cannot be resolved, MUST be LEV. Findings that each meet another’s precondition in a cycle MUST be LEV.
+- **REQ-LEV-12**: Each configuration finding MUST publish the check record and version it read and, where a precondition decided it, the findings it checked and the one that met it.
 
 #### Implementation
 
-`method/evaluate.py` (`lev`, `automatable`); `method/profile.py` (θ, the overlay); `models/finding_facts.py`.
+`method/evaluate.py` (`lev`, `automatable`, `lev_setting`, `check_record_state`); `method/reconcile.py` (`access`, `upstream`: holders, senders and identities); `searches/pain.py` (the chain, settled by iteration from every finding LEV); `models/profile.py` (`CheckRecord`, `aydlette_vdr__check_record`); `method/profile.py` (θ, the overlay); `models/finding_facts.py`.
 
 #### Acceptance Criteria
 
@@ -262,6 +268,16 @@ LEV is decided by Figure 7, each check independent and the first match deciding:
 | req-aydlette-vdr-lev-14 | Overlay: a pentest PoC needing a login is LEV | Implemented | T59: Under the SSVC overlay: penetration test finding that needs a login; the tester records a proof of concept and Automatable. Then: LEV. | `test_t59_overlay_pentest_finding_needing_a_login_with_a_poc_is_lev` |
 | req-aydlette-vdr-lev-15 | Overlay: SSVC values published with source and time | Backlog | T60: Under the SSVC overlay: a finding’s Exploitation, Automatable and Technical Impact. Then: Each published with its source and time. An unrecorded value is published as not recorded. | `finding_facts` stores `ssvc_source` and `ssvc_recorded_at`, but no output publishes them yet (REQ-LEV-5). |
 | req-aydlette-vdr-lev-16 | The overlay is named in each output | Implemented | REQ-LEV-8: Each output's profile block says whether the overlay is on. | `test_each_output_says_whether_the_overlay_is_on` (grid) |
+| req-aydlette-vdr-lev-17 | With no holder LEV, a credential setting is NLEV | Implemented | T75: A configuration finding whose check record says credential, with no holder of the component carrying an open LEV finding, is NLEV, and publishes the record and its version. | `test_t75_a_credential_setting_with_no_lev_holder_is_nlev_and_publishes_its_record`, `test_t75_with_the_holder_clean_the_same_setting_is_nlev` (grid) |
+| req-aydlette-vdr-lev-18 | A LEV holder makes a credential setting LEV | Implemented | T76: A configuration finding whose check record says credential, on a component a role holds access to, where the role is assumed by a function with an open LEV finding, is LEV, and the rationale names that finding. | `test_t76_a_lev_holder_makes_a_credential_setting_lev_and_the_row_names_it` (grid). Holders come from `access` observations. |
+| req-aydlette-vdr-lev-19 | No check record is LEV | Implemented | T77: A configuration finding whose check has no record is LEV, and the missing record is published as a coverage gap. | `test_t77_a_check_with_no_record_is_lev`, `test_t77_a_check_with_no_record_in_force_is_a_coverage_gap` |
+| req-aydlette-vdr-lev-20 | A check record lapses at review_by | Implemented | T78: A configuration finding NLEV under a check record is LEV once the record's review_by passes. | `test_t78_a_check_record_lapses_at_review_by` |
+| req-aydlette-vdr-lev-21 | A network setting on a reachable component is the floor | Implemented | T79: A configuration finding whose check record says network, on a component declared public-backed, is LEV, and a recorded override to NLEV does not clear it. | `test_t79_a_network_setting_on_a_reachable_component_is_the_floor_and_no_override_clears_it` |
+| req-aydlette-vdr-lev-22 | A network setting inside follows its senders | Implemented | T80: A configuration finding whose check record says network, on an internal component, is LEV when a sender has an open LEV finding, and NLEV when none does. | `test_t80_a_network_setting_inside_follows_its_senders` (grid). Senders are the declared and observed flows. |
+| req-aydlette-vdr-lev-23 | Unresolved holders are LEV | Implemented | T81: A configuration finding whose check record says credential, where the holders of the component cannot be resolved, is LEV. | `test_t81_holders_that_cannot_be_resolved_are_lev`, `test_t81_holders_the_observers_never_reported_are_lev` (grid) |
+| req-aydlette-vdr-lev-24 | A precondition cycle is LEV | Implemented | T82: Two configuration findings, each on a component that holds access to the other's, are both LEV. | `test_t82_two_settings_that_wait_on_each_other_are_both_lev` (grid) |
+| req-aydlette-vdr-lev-25 | Observed exploitation of a setting is LEV | Implemented | T83: A configuration finding under a credential record, with threat intelligence reporting the setting exploited, is LEV. | `test_t83_observed_exploitation_of_a_setting_is_lev` |
+| req-aydlette-vdr-lev-26 | Each setting publishes its record and its chain | Implemented | REQ-LEV-12: Each configuration finding publishes the check record and version it read and, where a precondition decided it, the findings it checked and the one that met it. | `test_a_setting_publishes_the_finding_that_met_its_precondition`, `test_t76_a_lev_holder_makes_a_credential_setting_lev_and_the_row_names_it` (grid) |
 
 ### The Environmental Vector
 ----
@@ -565,7 +581,7 @@ RID: `req-aydlette-vdr-coverage`
 
 Status: `Implemented`
 
-Without a prerequisite the method takes the worst case, fails a gate or queues a decision. Coverage lists, per prerequisite, what it applies to, how much has it, the items missing it and the consequence: declarations, observers, flows, finding factors decided on evidence, advisory feeds (CVSS, KEV, EPSS, SSVC) for CVE-like IDs, and vectors for checks. The inventory is every node an observer saw, a declaration names or an open finding is carried by, so the Search needs no platform knowledge.
+Without a prerequisite the method takes the worst case, fails a gate or queues a decision. Coverage lists, per prerequisite, what it applies to, how much has it, the items missing it and the consequence: declarations, observers, flows, finding factors decided on evidence, advisory feeds (CVSS, KEV, EPSS, SSVC) for CVE-like IDs, and vectors and check records for checks. The inventory is every node an observer saw, a declaration names or an open finding is carried by, so the Search needs no platform knowledge.
 
 #### Implementation
 
@@ -624,11 +640,11 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 
 | Appendix B tests | Count |
 | --- | ---: |
-| Implemented | 46 |
+| Implemented | 55 |
 | In Development | 2 |
 | Proposed | 3 |
 | Backlog | 23 |
-| Total | 74 |
+| Total | 83 |
 
 | Test | Acceptance criteria |
 | --- | --- |
@@ -706,6 +722,15 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 | T72 | req-aydlette-vdr-gates-9 (Proposed) |
 | T73 | req-aydlette-vdr-publication-3 (Backlog) |
 | T74 | req-aydlette-vdr-publication-4 (Backlog) |
+| T75 | req-aydlette-vdr-lev-17 (Implemented) |
+| T76 | req-aydlette-vdr-lev-18 (Implemented) |
+| T77 | req-aydlette-vdr-lev-19 (Implemented) |
+| T78 | req-aydlette-vdr-lev-20 (Implemented) |
+| T79 | req-aydlette-vdr-lev-21 (Implemented) |
+| T80 | req-aydlette-vdr-lev-22 (Implemented) |
+| T81 | req-aydlette-vdr-lev-23 (Implemented) |
+| T82 | req-aydlette-vdr-lev-24 (Implemented) |
+| T83 | req-aydlette-vdr-lev-25 (Implemented) |
 
 | Requirement | RID |
 | --- | --- |
@@ -737,6 +762,10 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 | REQ-LEV-6 | req-aydlette-vdr-lev |
 | REQ-LEV-7 | req-aydlette-vdr-lev |
 | REQ-LEV-8 | req-aydlette-vdr-lev |
+| REQ-LEV-9 | req-aydlette-vdr-lev |
+| REQ-LEV-10 | req-aydlette-vdr-lev |
+| REQ-LEV-11 | req-aydlette-vdr-lev |
+| REQ-LEV-12 | req-aydlette-vdr-lev |
 | REQ-PAI-1 | req-aydlette-vdr-pain |
 | REQ-PAI-2 | req-aydlette-vdr-pain |
 | REQ-PAI-3 | req-aydlette-vdr-declarations |

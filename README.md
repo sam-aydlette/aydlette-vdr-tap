@@ -15,7 +15,7 @@ profile and writes nothing back.
 | `aydlette_vdr__declared_flow` | A flow the owner declared and the data flags it carries, or why it is metadata only (REQ-PAI-5) | its two components (`FLOW_SOURCE`, `FLOW_TARGET`) |
 | `aydlette_vdr__finding_facts` | Scanner severity and access data, SSVC values and their source, fix state, deployed version, first evaluation | one finding (`DESCRIBES_FINDING`) |
 | `aydlette_vdr__disposition` | False positive, fully or partially mitigated (names a control), narrowing, deflection (tested), LEV override, vendor dependency, risk accepted, operational requirement; decided_by, decided_on, review_by | the findings it covers (`DISPOSES_FINDING`) |
-| `aydlette_vdr__check_vector` | A governed CVSS vector for a configuration check with none, decided by a named person and reviewed by a date | the check's vulnerability record, by `vuln_id` |
+| `aydlette_vdr__check_record` | A governed record for a configuration check: its precondition (network, credential or account) and, for a check with no vector, a CVSS vector; decided by a named person and reviewed by a date | the check's vulnerability record, by `vuln_id` |
 | `aydlette_vdr__profile` | The governed choices: θ and its rationale, the combining function, the needs map, the tables, the severity fallback, the SSVC overlay | — |
 
 Findings, vulnerability records (CVSS, KEV, EPSS, SSVC) and `CARRIES_COMPLIANCE_FINDING` come from `compliance_core`.
@@ -59,6 +59,23 @@ Privileges Required lifts the FRD-LEV floor, and the prediction score then decid
 gives the Base vector, the environmental one and each metric's basis. The vector is the newest CVSS version the enricher
 writes.
 
+## Configuration findings
+
+A configuration finding has no CVE, so no catalog, prediction score or vendor vector. Its LEV follows the paper's "When
+the flaw is a setting" (REQ-LEV-9 to -12). Each check gets one governed check record (`aydlette_vdr__check_record`), which
+names its precondition: what an attacker must already have before the setting helps them.
+
+| Precondition | LEV when |
+|---|---|
+| `network` | the component is IRV (the floor, which no override clears), or a sender into it has an open LEV finding |
+| `credential` | a holder of access to the component has an open LEV finding, or the holders are unknown |
+| `account` | any identity the observers name has an open LEV finding, or none is named |
+
+Holders and identities come from `access` observations, and senders from declared and observed flows. A check with no
+record in force is LEV. Findings that wait on each other's LEV are settled by iteration from every finding LEV, so a
+cycle stays LEV. Each row's `check` block publishes the record it read, what it checked and the finding that met the
+precondition.
+
 ## Searches
 
 * `aydlette-pain` (`fedramp_class` is required; `profile_id` defaults to `aydlette-starter`): one row per open finding,
@@ -83,7 +100,8 @@ writes.
   * **findings:** resolved to a component, and IRV, LEV, impact and needs decided on evidence rather than a fail-safe.
   * **advisories:** for CVE, GHSA and other advisory IDs, the CVSS vector, KEV status, EPSS and SSVC. These are the
     fields vuln_mosaic fills from NVD, KEV, EPSS and CISA Vulnrichment.
-  * **checks:** for Checkov, ZAP and other check IDs, a CVSS vector, from the record or a governed check vector.
+  * **checks:** for Checkov, ZAP and other check IDs, a CVSS vector, from the record or a governed check record, and a
+    check record in force that names the check's precondition.
 
   The inventory is every node an observer looked at, a declaration names, or an open finding is carried by. The adapter
   decides what is in scope by what it observes, so the Search needs no platform knowledge (`method/coverage.py`).

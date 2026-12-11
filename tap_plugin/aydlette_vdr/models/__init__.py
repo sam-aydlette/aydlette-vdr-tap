@@ -2,10 +2,10 @@ from .declaration import ComponentDeclaration
 from .disposition import Disposition
 from .finding_facts import FindingFacts
 from .observation import DeclaredFlow, Observation
-from .profile import CheckVector, Profile
+from .profile import CheckRecord, Profile
 
 __all__ = [
-    "CheckVector",
+    "CheckRecord",
     "ComponentDeclaration",
     "DeclaredFlow",
     "Disposition",

@@ -30,6 +30,10 @@ Unauthenticated ingress (kind ``unauth-ingress``): whether a request can reach a
 `path_found` false means every ingress the observer sees requires authentication. It is optional evidence: without a
 fresh answer nothing is backed and nothing fails.
 
+Access (kind ``access``): an identity or service (the sender) holds access to a component, or, with `path_found` false
+and no sender, the observer looked and found no holder. Reconciliation does not read it; `access` resolves the holders,
+senders and identities a configuration finding's precondition is checked against (REQ-LEV-11, `upstream`).
+
 What reconciliation backs, for the environmental vector (method/evaluate.py, `environmental`):
 
 * the perimeter (`perimeter_backed`): declared internal, Figure 6 consistent, a fresh observation found no path from the
@@ -43,16 +47,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from .evaluate import EXPOSURE_ORDER, Declaration
+from .evaluate import ACCOUNT, CREDENTIAL, EXPOSURE_ORDER, NETWORK, Declaration
 
 INTERNET_PATH = "internet-path"
 FLOW = "flow"
 UNAUTH_INGRESS = "unauth-ingress"
+ACCESS = "access"
 INSIDE_OUT = "inside-out"
 OUTSIDE_IN = "outside-in"
 TELEMETRY = "telemetry"
 OBSERVERS: tuple[str, ...] = (INSIDE_OUT, OUTSIDE_IN, TELEMETRY)
-KINDS: tuple[str, ...] = (INTERNET_PATH, FLOW, UNAUTH_INGRESS)
+KINDS: tuple[str, ...] = (INTERNET_PATH, FLOW, UNAUTH_INGRESS, ACCESS)
 SENSITIVE: frozenset[str] = frozenset({"pii", "cui"})
 MAX_FRESHNESS_HOURS = 24  # "at least once a day" (REQ-IRV-3); a profile may only shorten it
 
@@ -61,7 +66,7 @@ MAX_FRESHNESS_HOURS = 24  # "at least once a day" (REQ-IRV-3); a profile may onl
 class Observation:
     observation_id: str
     observer: str  # inside-out | outside-in | telemetry
-    kind: str  # internet-path | flow
+    kind: str  # internet-path | flow | unauth-ingress | access
     target: str  # the component the path reaches, or the flow's receiver
     path_found: bool
     observed_at: datetime | None
@@ -283,3 +288,63 @@ def reconcile(
             st.suggested_intent = "public-backed" if fed else "internal"
         out[cid] = st
     return out
+
+
+# ------------------------------------------------------------------------------------------------------- preconditions
+@dataclass(frozen=True)
+class Access:
+    """Who could hand an attacker a configuration finding's precondition (REQ-LEV-11), from fresh observations and the
+    declared flows. A component missing from `holders` has no fresh access observation: nobody can say who holds it."""
+
+    holders: dict[str, tuple[str, ...]]
+    senders: dict[str, tuple[str, ...]]
+    identities: tuple[str, ...] | None  # every holder the observers name; None when no fresh access observation exists
+
+
+def access(
+    observations: list[Observation], flows: list[Flow], *, now: datetime, freshness_hours: int = MAX_FRESHNESS_HOURS
+) -> Access:
+    """Holders, senders and identities, in the same freshness window as reconciliation."""
+    window = timedelta(hours=min(freshness_hours, MAX_FRESHNESS_HOURS))
+    live = [o for o in observations if o.observed_at is not None and now - o.observed_at <= window]
+    holders: dict[str, set[str]] = {}
+    for o in live:
+        if o.kind == ACCESS:
+            found = holders.setdefault(o.target, set())
+            if o.path_found and o.source:
+                found.add(o.source)
+    senders: dict[str, set[str]] = {}
+    for f in flows:
+        senders.setdefault(f.target, set()).add(f.source)
+    for o in live:
+        if o.kind == FLOW and o.path_found and o.source:
+            senders.setdefault(o.target, set()).add(o.source)
+    identities = tuple(sorted({h for hs in holders.values() for h in hs})) if holders else None
+    return Access(
+        holders={t: tuple(sorted(h)) for t, h in holders.items()},
+        senders={t: tuple(sorted(s)) for t, s in senders.items()},
+        identities=identities,
+    )
+
+
+def upstream(acc: Access, precondition: str | None, components: tuple[str, ...]) -> tuple[str, ...] | None:
+    """The components a precondition is checked against, for a finding on `components`; None when they cannot be
+    resolved: an unresolved finding, a component no fresh access observation covers, or no access observation at all.
+    A finding's own components never count as their own upstream."""
+    if not components or precondition is None:
+        return None
+    found: set[str] = set()
+    for cid in components:
+        if precondition == NETWORK:
+            found.update(acc.senders.get(cid, ()))
+        elif precondition == CREDENTIAL:
+            if cid not in acc.holders:
+                return None
+            found.update(acc.holders[cid])
+        elif precondition == ACCOUNT:
+            if acc.identities is None:
+                return None
+            found.update(acc.identities)
+        else:
+            return None
+    return tuple(sorted(found - set(components)))
