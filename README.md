@@ -10,13 +10,13 @@ profile and writes nothing back.
 
 | Node | What it says | Points at |
 |---|---|---|
-| `aydlette_vdr__declaration` | Exposure intent (public-edge, public-backed, internal) with a rationale; data class (public, internal, PII, CUI); Mission Critical; agency scope; who classified the data | any node: the component (`DECLARES_COMPONENT`, a wildcard edge) |
+| `aydlette_vdr__declaration` | Exposure intent (public-edge, public-backed, internal) with a rationale; data class (public, internal, PII, CUI); criticality tier (critical, high, moderate, low); agency scope (none, one, many); who classified the data and who judged criticality | any node: the component (`DECLARES_COMPONENT`, a wildcard edge) |
 | `aydlette_vdr__observation` | One observer's latest answer for a component: is there a path from the internet (`internet-path`), or a flow from another component (`flow`); inside-out, outside-in or telemetry; when; on what evidence | the component (`OBSERVES_COMPONENT`) and, for a flow, its sender (`OBSERVES_SENDER`); both wildcards |
 | `aydlette_vdr__declared_flow` | A flow the owner declared and the data flags it carries, or why it is metadata only (REQ-PAI-5) | its two components (`FLOW_SOURCE`, `FLOW_TARGET`) |
 | `aydlette_vdr__finding_facts` | Scanner severity and access data, SSVC values and their source, fix state, deployed version, first evaluation | one finding (`DESCRIBES_FINDING`) |
 | `aydlette_vdr__disposition` | False positive, fully or partially mitigated (names a control), narrowing, deflection (tested), LEV override, vendor dependency, risk accepted, operational requirement; decided_by, decided_on, review_by | the findings it covers (`DISPOSES_FINDING`) |
 | `aydlette_vdr__check_record` | A governed record for a configuration check: its precondition (network, credential or account) and, for a check with no vector, a CVSS vector; decided by a named person and reviewed by a date | the check's vulnerability record, by `vuln_id` |
-| `aydlette_vdr__profile` | The governed choices: θ and its rationale, the combining function, the needs map, the tables, the severity fallback, the SSVC overlay | — |
+| `aydlette_vdr__profile` | The governed choices: θ and its rationale, the combining table, the scale mapping, the severity fallback, the SSVC overlay | — |
 
 Findings, vulnerability records (CVSS, KEV, EPSS, SSVC) and `CARRIES_COMPLIANCE_FINDING` come from `compliance_core`.
 Timeframes and the maximum overdue period come from `fedramp_20x_vdr`'s seeded rule rows, never from this code
@@ -53,8 +53,8 @@ there (`environmental` in `method/evaluate.py`):
 | Privileges Required: Low | a fresh `unauth-ingress` observation found no ingress that takes unauthenticated requests, consistent, no undeclared flow in, G4, G5 and G7 pass |
 
 A modified metric only lowers a Base value of Network or None. Everything else stays X, User Interaction included,
-because no observer can show that a flaw fires only when a user acts. The security requirements are the needs map's,
-which the decision table already weighs, so no separate scoring function or score band is applied. A backed
+because no observer can show that a flaw fires only when a user acts. The vector feeds LEV only: impact reads the base
+score's severity band, so no environmental score is computed. A backed
 Privileges Required lifts the FRD-LEV floor, and the prediction score then decides LEV. Each row's `environmental` block
 gives the Base vector, the environmental one and each metric's basis. The vector is the newest CVSS version the enricher
 writes.
@@ -80,8 +80,8 @@ precondition.
 
 * `aydlette-pain` (`fedramp_class` is required; `profile_id` defaults to `aydlette-starter`): one row per open finding,
   including configuration and DAST findings, which need no CVE. Each row gives the component and how the finding was
-  resolved to it, IRV, LEV and PAIN with their bases, the three values behind the rating (need met, technical impact,
-  scope), the dispositions and whether each is in force, the clock (start, due, accept-by, state), gates G1 to G5 and G7,
+  resolved to it, IRV, LEV and PAIN with their bases, the values behind the rating (severity band, criticality tier,
+  initial score, agency scope), the dispositions and whether each is in force, the clock (start, due, accept-by, state), gates G1 to G5 and G7,
   decision
   queue items, and the prediction feed.
 * `aydlette-reconcile`: one row per declared component: declared intent, what the observers saw, the Figure 6 cell, G4,
@@ -92,12 +92,12 @@ precondition.
 * `aydlette-coverage`: whether the environment gives the method what it needs. Without a prerequisite the method takes
   the worst case, fails a gate or queues a decision. Its answer is still correct, but pessimistic. One row per
   prerequisite gives what it applies to, how much has it, the items missing it, and what the method does without it:
-  * **declarations:** declared; intent, data, agency scope; who classified the data and who judged Mission Critical;
+  * **declarations:** declared; intent, data, agency scope; criticality; who classified the data and who judged criticality;
     no contradictions.
   * **observers:** fresh inside-out and outside-in observations; no undeclared exposure.
   * **flows:** public-backed components fed by a declared flow; observed flows that are declared; flows that state what
     they carry.
-  * **findings:** resolved to a component, and IRV, LEV, impact and needs decided on evidence rather than a fail-safe.
+  * **findings:** resolved to a component, and IRV, LEV, severity band and classification decided on evidence rather than a fail-safe.
   * **advisories:** for CVE, GHSA and other advisory IDs, the CVSS vector, KEV status, EPSS and SSVC. These are the
     fields vuln_mosaic fills from NVD, KEV, EPSS and CISA Vulnrichment.
   * **checks:** for Checkov, ZAP and other check IDs, a CVSS vector, from the record or a governed check record, and a
@@ -140,8 +140,9 @@ Any method that reads fedramp_20x_vdr evaluations can read these by `evaluation_
 
 One profile is seeded. Copy it under your own `profile_id` and govern it.
 
-* `aydlette-starter`: the method's global defaults (the decision-table combining function, the needs map, the effect and
-  scale tables, the severity fallback to technical impact, no SSVC overlay). It sets θ = 0.10 only so that it runs. The
+* `aydlette-starter`: the method's global defaults (the combining table that moves the severity band down one step
+  for each criticality tier below critical, the scale table by agency count, the severity fallback to a band, no SSVC
+  overlay). It sets θ = 0.10 only so that it runs. The
   method gives θ no default (REQ-LEV-2), and the rationale says so.
 
 A profile is refused (the Search fails) when θ or its rationale is missing, when it enables half of the SSVC overlay

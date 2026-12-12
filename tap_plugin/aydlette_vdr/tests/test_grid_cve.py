@@ -86,7 +86,7 @@ def test_each_factor_is_decided_by_the_feed_that_holds_it(grid):
 @pytest.mark.spec("req-aydlette-vdr-grid-3")
 def test_what_no_feed_holds_takes_the_worst_case(grid):
     r = rows_by_key()
-    assert (r["F4"]["lev_basis"], r["F4"]["technical_impact"]) == ("no prediction score (fail-safe)", "total")
+    assert (r["F4"]["lev_basis"], r["F4"]["band"]) == ("no prediction score (fail-safe)", "critical")
     assert (r["F5"]["resolved"], r["F5"]["irv_basis"]) == (False, "unresolved (fail-safe)")
     assert r["F5"]["lev_basis"] == "floor: access unknown, read as the worst case"
     assert r["F6"]["lev_basis"] == "no prediction score (fail-safe)"  # a local flaw off the floor, with no EPSS
@@ -124,7 +124,7 @@ def test_due_dates_come_from_the_seeded_rule_rows(grid):
 def test_the_overlay_reads_vulnrichment_and_is_named(grid):
     overlay_profile()
     r = rows_by_key({"profile_id": OVERLAY_ID})
-    assert (r["F2"]["technical_impact"], r["F2"]["technical_impact_basis"]) == ("partial", "ssvc")
+    assert r["F2"]["band"] == rows_by_key()["F2"]["band"]  # the overlay reads LEV, never the band (REQ-PAI-7)
     assert r["F1"]["lev_basis"] == "known exploited (KEV)"  # KEV still decides first
 
 
@@ -167,7 +167,7 @@ def test_coverage_counts_what_the_feeds_hold(grid):
     share = {k: (c[k]["covered"], c[k]["total"]) for k in c}
     assert share["advisory_cvss"] == (4, 6) and share["advisory_kev"] == (5, 6)
     assert share["advisory_epss"] == (3, 6) and share["advisory_ssvc"] == (2, 6)
-    assert share["check_vector"] == (0, 1) and share["findings_resolved"] == (6, 7)
+    assert share["check_band"] == (0, 1) and share["findings_resolved"] == (6, 7)
     assert share["declared"] == (3, 4) and c["declared"]["missing"] == ["stray"]
     assert any(g.GHSA in m for m in c["advisory_kev"]["missing"])
 

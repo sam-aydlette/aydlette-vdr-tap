@@ -13,8 +13,9 @@ aydlette-vdr-aws-tap observes every resource type it has a rule for), so this mo
 |---|---|---|---|
 | declarations | declared | the inventory | its findings are unresolved: IRV, fail-safe classification |
 | declarations | exposure intent, data classification | declared components | G5; IRV; fail-safe data |
-| declarations | who classified, who judged criticality | declared components | published as not recorded (T54) |
-| declarations | agency scope | declared components | rated as multi-agency (T44) |
+| declarations | who classified, who judged criticality | declared components | published as not recorded (T54); tier inherited along access (REQ-PAI-8) |
+| declarations | criticality | declared components | rated as critical (T85) |
+| declarations | agency scope | declared components | rated as many agencies (T44) |
 | declarations | no contradictions | declared components | G5 |
 | observers | fresh inside-out observation | declared components | G7 |
 | observers | fresh outside-in observation | public-edge components | G7 |
@@ -23,9 +24,9 @@ aydlette-vdr-aws-tap observes every resource type it has a rule for), so this mo
 | flows | declared | observed flows | queued; G4 into internal; PII/CUI inherited |
 | flows | carries stated | declared flows | G5 |
 | findings | resolved to a component | open findings | unresolved |
-| findings | IRV, LEV, impact, needs decided on evidence | finding rows | the fail-safe for that factor |
-| advisories | CVSS vector, KEV status, EPSS, SSVC | rows with an advisory (CVE, GHSA, ...) | High impact; LEV fail-safe; no overlay |
-| checks | a CVSS vector (on the record or a governed check record) | rows with a check or no record | High impact |
+| findings | IRV, LEV, severity band, classification decided on evidence | finding rows | the fail-safe for that factor |
+| advisories | CVSS base score, KEV status, EPSS, SSVC | rows with an advisory (CVE, GHSA, ...) | band from severity, else Critical; LEV fail-safe; no overlay |
+| checks | a severity band (a base score or a mapped scanner severity) | rows with a check or no record | the Critical band |
 | checks | a check record in force that names a precondition | rows with a check | LEV, the worst case (REQ-LEV-10) |
 """
 
@@ -37,6 +38,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .evaluate import EXPOSURE_ORDER, NO_CHECK_RECORD, PRECONDITION_UNRESOLVED, PRECONDITIONS, Declaration
+from .profile import SCOPES, TIERS
 from .reconcile import FLOW, OUTSIDE_IN, ComponentState, Flow, Observation
 
 #: Identifiers of published advisories, which KEV, EPSS, Vulnrichment (SSVC) and NVD (CVSS) key on. Anything else (a
@@ -122,7 +124,7 @@ def coverage(
 
     # ---------------------------------------------------------------------------------------------------- declarations
     add("declared", "declarations", "Components with a declaration", "components on the grid",
-        "Its findings are unresolved: IRV, the fail-safe classification (PII, CUI, Mission Critical, multi-agency), "
+        "Its findings are unresolved: IRV, the fail-safe classification (PII, CUI, critical, many agencies), "
         "queued.", ((name(c), c in decl) for c in components))  # fmt: skip
     add("exposure_intent", "declarations", "Exposure intent declared", "declared components",
         "G5 fails and its findings are IRV.",
@@ -133,16 +135,19 @@ def coverage(
     add("classified_by", "declarations", "Who classified the data is recorded", "declared components",
         "The classification is published as not recorded (T54).",
         ((name(c), bool(d.classified_by)) for c, d in decl.items()))  # fmt: skip
-    add("criticality_judged_by", "declarations", "Who judged Mission Critical is recorded", "declared components",
-        "Mission Critical is published as judged by no one (T54).",
+    add("criticality", "declarations", "Criticality declared", "declared components", "Rated as critical (T85).",
+        ((name(c), d.criticality in TIERS) for c, d in decl.items()))  # fmt: skip
+    add("criticality_judged_by", "declarations", "Who judged criticality is recorded", "declared components",
+        "Published as judged by no one, and the tier of a more critical component it shares access with is inherited "
+        "(REQ-PAI-8).",
         ((name(c), bool(d.criticality_judged_by)) for c, d in decl.items()))  # fmt: skip
     add(
         "agency_scope",
         "declarations",
         "Agency scope declared",
         "declared components",
-        "Rated as multi-agency (T44).",
-        ((name(c), d.agency_scope in ("single", "multi")) for c, d in decl.items()),
+        "Rated as many agencies (T44).",
+        ((name(c), d.agency_scope in SCOPES) for c, d in decl.items()),
     )
     add("no_conflicts", "declarations", "Declarations agree with each other (G5)", "declared components",
         "G5 fails.", ((name(c), not states[c].g5) for c in decl if c in states))  # fmt: skip
@@ -192,19 +197,20 @@ def coverage(
     add("lev_on_evidence", "findings", "LEV decided on evidence (KEV, exploitation, access, a prediction or a governed "
         "decision)", "finding rows", "LEV, the worst case.",
         ((label(r), r["lev_basis"] not in LEV_FAIL_SAFE) for r in rows))  # fmt: skip
-    add("impact_vector", "findings", "Impact from a CVSS vector", "finding rows",
-        "Impact read as High on confidentiality, integrity and availability.",
-        ((label(r), bool(r.get("vector_source"))) for r in rows))  # fmt: skip
-    add("needs_declared", "findings", "Needs from a declared classification", "finding rows",
-        "Rated at the fail-safe classification.",
-        ((label(r), not str(r.get("needs_basis", "")).startswith("fail-safe")) for r in rows))  # fmt: skip
+    add("band_score", "findings", "Severity band from a CVSS base score", "finding rows",
+        "The band falls back to the scanner's severity, or to Critical (REQ-PAI-7).",
+        ((label(r), str(r.get("band_basis", "")).startswith("CVSS base score")) for r in rows))  # fmt: skip
+    add("classification_declared", "findings", "Criticality from a declared classification", "finding rows",
+        "Rated at the fail-safe classification, or as critical.",
+        ((label(r), not any(x in str(r.get("classification_basis", "")) for x in ("fail-safe", "no criticality")))
+         for r in rows))  # fmt: skip
 
     # ------------------------------------------------------------------------------------------- advisories and checks
     adv = [r for r in rows if is_advisory(r.get("vuln_id"))]
     rec = {r["vuln_id"]: vulns.get(r["vuln_id"], {}) for r in adv}
-    add("advisory_cvss", "advisories", "A CVSS vector on the record (NVD, the CNA or CISA Vulnrichment)",
-        "rows with an advisory", "Impact read as High on C, I and A.",
-        ((label(r), bool(rec[r["vuln_id"]].get("cvss_vector"))) for r in adv))  # fmt: skip
+    add("advisory_cvss", "advisories", "A CVSS base score on the record (NVD, the CNA or CISA Vulnrichment)",
+        "rows with an advisory", "The band falls back to the scanner's severity, or to Critical.",
+        ((label(r), rec[r["vuln_id"]].get("cvss_score") is not None) for r in adv))  # fmt: skip
     add("advisory_kev", "advisories", "KEV status known", "rows with an advisory",
         "A known-exploited flaw is not recognized as one; LEV falls to the later checks.",
         ((label(r), rec[r["vuln_id"]].get("kev") is not None) for r in adv))  # fmt: skip
@@ -215,10 +221,9 @@ def coverage(
         "The SSVC overlay has nothing to read: no Exploitation, Automatable or Technical Impact.",
         ((label(r), bool(rec[r["vuln_id"]].get("ssvc_exploitation"))) for r in adv))  # fmt: skip
     chk = [r for r in rows if not is_advisory(r.get("vuln_id"))]
-    add("check_vector", "checks", "A CVSS vector (on the record or a governed check vector)",
-        "rows with a check or no vulnerability record",
-        "Impact read as High on C, I and A. A governed check record (aydlette_vdr__check_record) supplies one per check.",
-        ((label(r), bool(r.get("vector_source"))) for r in chk))  # fmt: skip
+    add("check_band", "checks", "A severity band (a CVSS base score or a mapped scanner severity)",
+        "rows with a check or no vulnerability record", "The Critical band (REQ-PAI-7).",
+        ((label(r), not str(r.get("band_basis", "")).startswith("no base score")) for r in chk))  # fmt: skip
     cfg = [r for r in rows if (r.get("check") or {}).get("check_id")]
     add("check_record", "checks", "A check record in force that names a precondition (REQ-LEV-10)", "rows with a check",
         "LEV, the worst case. A governed check record (aydlette_vdr__check_record) names one per check.",

@@ -98,7 +98,7 @@ def test_t6_no_exposure_intent_fails_g5():
 def test_t7_t38_unresolved_is_irv_fail_safe_and_queued():
     e = ev(F(cvss_vector=AVAIL), [])
     assert e.irv and not e.resolved
-    assert e.needs == {"c": "high", "i": "high", "a": "high"} and e.agency_scope == "multi"
+    assert e.criticality == "critical" and e.agency_scope == "many"
     assert [q["kind"] for q in e.queue] == ["unresolved"]
 
 
@@ -121,18 +121,18 @@ def test_deflection_counts_only_when_tested():
 @pytest.mark.spec("req-aydlette-vdr-declarations-2")
 def test_t43_exposure_intent_without_data_class_fails_g5():
     e = ev(F(), [D(data=())])
-    assert e.gates["G5"] and e.needs_basis.startswith("fail-safe data")
+    assert e.gates["G5"] and "fail-safe data" in e.classification_basis and e.criticality == "critical"
 
 
 @pytest.mark.spec("req-aydlette-vdr-declarations-3")
-def test_t44_no_agency_scope_is_multi_agency():
-    assert ev(F(), [D(agency_scope=None)]).agency_scope == "multi"
+def test_t44_no_agency_scope_is_many_agencies():
+    assert ev(F(), [D(agency_scope=None)]).agency_scope == "many"
 
 
 @pytest.mark.spec("req-aydlette-vdr-declarations-4")
 def test_t54_missing_classifier_is_published_as_not_recorded():
     e = ev(F(), [D(data=("cui",))])
-    assert e.declared_by["classified_by"] == "not recorded" and e.needs["c"] == "high"
+    assert e.declared_by["classified_by"] == "not recorded" and e.criticality == "critical"
 
 
 @pytest.mark.spec("req-aydlette-vdr-declarations-5")
@@ -142,10 +142,12 @@ def test_t63_public_backed_is_irv():
 
 @pytest.mark.spec("req-aydlette-vdr-declarations-6")
 def test_merge_takes_most_exposed_and_most_sensitive():
-    a = Declaration("a", exposure_intent="internal", data=("public",), agency_scope="single")
-    b = Declaration("b", exposure_intent="public-edge", data=("pii",), mission_critical=True, agency_scope="single")
+    a = Declaration("a", exposure_intent="internal", data=("public",), criticality="low", agency_scope="none")
+    b = Declaration("b", exposure_intent="public-edge", data=("internal",), criticality="high", agency_scope="one")
     e = ev(F(cvss_vector=NET), [a, b])
-    assert e.irv and e.needs == {"c": "high", "i": "high", "a": "high"} and e.agency_scope == "single"
+    assert e.irv and e.criticality == "high" and e.agency_scope == "one"
+    c = Declaration("c", exposure_intent="internal", data=("pii",), criticality="low", agency_scope="one")
+    assert ev(F(), [a, c]).criticality == "critical"  # the PII floor survives the merge
 
 
 # ------------------------------------------------------------------------------------------------------------------ LEV
@@ -313,47 +315,84 @@ def test_t68_half_an_overlay_fails_the_build():
 # --------------------------------------------------------------------------------------------------------------- impact
 @pytest.mark.spec("req-aydlette-vdr-pain-8")
 def test_scenario_http2_flood_docs_site_n1_filing_api_n4():
-    docs = Declaration("docs", exposure_intent="public-edge", data=("public",), agency_scope="multi")
-    api = Declaration("api", exposure_intent="public-edge", data=("cui",), mission_critical=True, agency_scope="multi")
-    assert ev(F(cvss_vector=AVAIL), [docs]).pain == "N1"
-    assert ev(F(cvss_vector=AVAIL), [api]).pain == "N4"
+    """The paper's scenario: a 7.5 availability flaw on a low-criticality docs site and on a filing API holding CUI."""
+    docs = Declaration("docs", exposure_intent="public-edge", data=("public",), criticality="low", agency_scope="many")
+    api = Declaration("api", exposure_intent="public-edge", data=("cui",), criticality="high", agency_scope="many")
+    assert ev(F(cvss_vector=AVAIL, cvss_score=7.5), [docs]).pain == "N1"
+    e = ev(F(cvss_vector=AVAIL, cvss_score=7.5), [api])
+    assert e.pain == "N4" and e.pain_values["initial"] == "high" and e.criticality == "critical"
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-2")
-def test_t48_availability_only_on_cui_not_mission_critical_is_medium_need():
-    e = ev(F(cvss_vector=AVAIL), [D(data=("cui",))])
-    assert e.pain_values["need_met"] == "medium"
+def test_t48_availability_only_on_cui_declared_low_is_rated_critical():
+    e = ev(F(cvss_vector=AVAIL, cvss_score=7.5), [D(data=("cui",), criticality="low")])
+    assert e.criticality == "critical" and e.pain_values["initial"] == "high"
+    assert "PII or CUI makes it critical" in e.classification_basis
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-3")
-def test_t61_availability_partial_high_need_multi_is_n4():
-    e = ev(F(cvss_vector=AVAIL), [D(data=("internal",), mission_critical=True, agency_scope="multi")])
-    assert e.technical_impact == "partial" and e.pain == "N4"
+def test_t61_critical_score_on_moderate_internal_one_agency_is_medium_n2():
+    e = ev(F(cvss_vector=NET, cvss_score=9.8), [D(data=("internal",), criticality="moderate", agency_scope="one")])
+    assert e.band == "critical" and e.pain_values["initial"] == "medium" and e.pain == "N2"
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-4")
-def test_t62_c_and_i_high_is_total():
-    assert ev(F(cvss_vector=NET), [D()]).technical_impact == "total"
+def test_t62_no_score_and_no_severity_is_the_critical_band():
+    e = ev(F(cvss_vector=NET), [D()])
+    assert e.band == "critical" and e.band_basis.startswith("no base score")
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-5")
-def test_no_vector_no_severity_is_total():
-    e = ev(F(), [D()])
-    assert e.technical_impact == "total" and e.pain_values["need_met"] == "medium"
+def test_no_score_takes_the_published_severity_fallback():
+    e = ev(F(scanner_severity="MEDIUM"), [D(criticality="critical", agency_scope="one")])
+    assert (e.band, e.band_basis, e.pain) == ("medium", "severity fallback (medium)", "N2")
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-6")
 def test_severity_fallback_goes_through_the_classification_so_the_fail_safe_holds():
-    """The fallback sets technical impact, not the rating: an unresolved config finding stays at the fail-safe."""
+    """The fallback sets the band, not the rating: an unresolved finding stays critical and many agencies."""
     e = ev(F(scanner_severity="MEDIUM"), [])
-    assert e.technical_impact == "partial" and e.pain == "N4"  # High need, partial: disruptive, multi-agency
+    assert e.criticality == "critical" and e.agency_scope == "many" and e.pain == "N2"
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-6")
 def test_a_fallback_straight_to_the_scale_is_refused():
-    """It would skip the classification and the fail-safe (REQ-PAI-6, -7)."""
+    """It would skip the criticality tier and the fail-safe (REQ-PAI-6, -7)."""
     with pytest.raises(prof.ProfileError):
         P(severity_fallback={"mode": "scale", "map": {"medium": "N2"}})
+
+
+@pytest.mark.spec("req-aydlette-vdr-pain-10")
+def test_each_tier_below_critical_moves_the_band_down_one_step():
+    bands = {9.8: "critical", 8.0: "high", 5.0: "medium", 2.0: "low"}
+    expected = {
+        "critical": ["critical", "high", "medium", "low"],
+        "high": ["high", "medium", "low", "low"],
+        "moderate": ["medium", "low", "low", "low"],
+        "low": ["low", "low", "low", "low"],
+    }
+    for score, band in bands.items():
+        for tier, row in expected.items():
+            e = ev(F(cvss_score=score), [D(criticality=tier, agency_scope="many")])
+            assert e.band == band and e.pain_values["initial"] == row[["critical", "high", "medium", "low"].index(band)]
+
+
+@pytest.mark.spec("req-aydlette-vdr-pain-11")
+def test_t84_a_component_serving_no_agency_is_n0_with_no_deadline():
+    e = ev(F(cvss_vector=NET, cvss_score=9.8), [D(criticality="critical", agency_scope="none")])
+    assert e.pain == "N0" and e.due_at is None
+
+
+@pytest.mark.spec("req-aydlette-vdr-pain-12")
+def test_t85_no_declared_criticality_is_rated_critical():
+    e = ev(F(cvss_score=8.0), [D(agency_scope="one")])
+    assert e.criticality == "critical" and "read as critical (T85)" in e.classification_basis and e.pain == "N3"
+
+
+@pytest.mark.spec("req-aydlette-vdr-pain-13")
+def test_t86_a_false_positive_is_not_rated():
+    e = ev(F(cvss_vector=NET, cvss_score=9.8), [D()], [disp("false_positive")])
+    assert e.pain is None and e.group == "false_positive" and e.due_at is None and not e.gates["G2"]
 
 
 # ------------------------------------------------------------------------------------------------- dispositions, clock
@@ -403,7 +442,7 @@ def test_t10_kev_past_catalog_due_date_fails_g1_even_when_protected():
 
 @pytest.mark.spec("req-aydlette-vdr-gates-3")
 def test_t11_past_timeframe_without_disposition_fails_g3():
-    e = ev(F(cvss_vector=NET, first_detected_at=NOW - timedelta(days=5)), [D()])  # N4 lev_irv is 96 h
+    e = ev(F(cvss_vector=NET, cvss_score=8.0, first_detected_at=NOW - timedelta(days=5)), [D()])  # N4 lev_irv: 96 h
     assert e.pain == "N4" and e.state == "overdue" and e.gates["G3"]
 
 
@@ -441,7 +480,7 @@ def test_kev_due_date_caps_the_deadline():
 
 @pytest.mark.spec("req-aydlette-vdr-gates-2")
 def test_g2_top_rated_reachable_likely_exploitable_without_disposition():
-    e = ev(F(cvss_vector=NET), [D(data=("pii",), mission_critical=True, agency_scope="multi")])
+    e = ev(F(cvss_vector=NET, cvss_score=9.8), [D(data=("pii",), agency_scope="many")])
     assert e.pain == "N5" and e.gates["G2"]
 
 
@@ -465,9 +504,9 @@ def test_t19_a_new_rules_level_fails_until_the_mapping_covers_it():
 @pytest.mark.spec("req-aydlette-vdr-pain-7")
 def test_the_global_defaults_have_no_deviations():
     assert prof.deviations(P()) == []
-    assert prof.deviations(
-        P(needs={**prof.GLOBAL_DEFAULTS["needs"], "public": {"c": "low", "i": "medium", "a": "low"}})
-    ) == ["needs.public.i"]
+    initial = {t: dict(row) for t, row in prof.GLOBAL_DEFAULTS["initial"].items()}
+    initial["low"]["critical"] = "medium"
+    assert prof.deviations(P(initial=initial)) == ["initial.low.critical"]
 
 
 @pytest.mark.spec("req-aydlette-vdr-governance-3")

@@ -4,8 +4,8 @@ Django-free, so the conformance tests (Appendix B) run on it directly and a prov
 Each decision returns its value and its basis, the reason a reader can check by hand. Every absent input reads as the worst
 case: an unresolved finding is reachable and takes the fail-safe classification (REQ-IRV-6, REQ-PAI-6), a missing score is
 likely exploitable (Figure 7), as is a configuration check with no record in force or a precondition that cannot be
-resolved (REQ-LEV-10, -11), a missing vector and severity is total impact (REQ-PAI-7), a missing scope is multi-agency
-(REQ-PAI-3) and an unknown fix state is fixable (REQ-VD-2).
+resolved (REQ-LEV-10, -11), a missing score and severity is the Critical band (REQ-PAI-7), a missing criticality is
+critical and a missing scope is many agencies (REQ-PAI-3), and an unknown fix state is fixable (REQ-VD-2).
 
 Reconciliation (method/reconcile.py) runs first and hands its results in on the declaration: undeclared exposure (G4),
 contradicting declarations (G5), missing or stale observations (G7), data flags an undeclared flow may carry in, and what
@@ -15,8 +15,8 @@ pipeline's.
 The environmental vector (`environmental`): before anything reads the vector, CVSS Environmental metrics are set where
 reconciliation backs them, and only there. Modified Attack Vector is Adjacent when the perimeter is backed; Modified
 Privileges Required is Low when authenticated ingress is backed. Each lowers only a Base value of Network or None. Every
-other modified metric stays X (the Base value), as does every metric on an unresolved finding. The security requirements
-(CR, IR, AR) are the needs map's, which the decision table already weighs. The record's own Environmental metrics describe
+other modified metric stays X (the Base value), as does every metric on an unresolved finding. The vector feeds
+likely exploitability only: impact reads the base score's band (REQ-PAI-7). The record's own Environmental metrics describe
 its publisher's environment and are never read.
 """
 
@@ -27,7 +27,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import vector as vec
-from .profile import FAIL_SAFE_CLASSIFICATION, NEED_LEVELS
+from .profile import FAIL_SAFE_CLASSIFICATION, LOWEST, SCOPES, TIERS
 
 EXPOSURE_ORDER: tuple[str, ...] = ("internal", "public-backed", "public-edge")
 NOT_RECORDED = "not recorded"
@@ -65,8 +65,8 @@ class Declaration:
     exposure_intent: str | None = None
     exposure_rationale: str | None = None
     data: tuple[str, ...] = ()
-    mission_critical: bool = False
-    agency_scope: str | None = None  # single | multi; None is multi (REQ-PAI-3, T44)
+    criticality: str | None = None  # critical | high | moderate | low; None is critical (REQ-PAI-3, T85)
+    agency_scope: str | None = None  # none | one | many; None is many (REQ-PAI-3, T44)
     classified_by: str | None = None
     criticality_judged_by: str | None = None
     undeclared_exposure: bool = False  # set by reconciliation: an observer saw a path the declaration denies (G4)
@@ -75,6 +75,8 @@ class Declaration:
     inherited_data: tuple[str, ...] = ()  # set by reconciliation: flags an undeclared flow may carry in (REQ-PAI-5)
     perimeter_backed: bool = False  # set by reconciliation: backs Modified Attack Vector Adjacent
     ingress_authenticated: bool = False  # set by reconciliation: backs Modified Privileges Required Low
+    inherited_tier: str | None = None  # set by reconciliation: a more critical tier along access (REQ-PAI-8)
+    inherited_from: tuple[str, ...] = ()  # set by reconciliation: the components that tier comes from
 
 
 @dataclass(frozen=True)
@@ -99,6 +101,7 @@ class Finding:
     first_detected_at: datetime | None = None
     first_evaluated_at: datetime | None = None
     cvss_vector: str | None = None
+    cvss_score: float | None = None  # the record's CVSS base score, which sets the severity band (REQ-PAI-7)
     vector_source: str | None = None  # "record" (the advisory's own) or "check-vector" (a governed per-check vector)
     scanner_severity: str | None = None
     access: tuple[bool | None, bool | None, bool | None] = (
@@ -160,14 +163,16 @@ def merge_declarations(decls: list[Declaration]) -> Declaration | None:
         data = tuple(sorted(flags - {"public"})) if flags - {"public"} else ("public",)
         if set(data) - {"pii", "cui"} and set(data) & {"pii", "cui"}:
             data = tuple(sorted(set(data) - {"internal"}))  # PII or CUI need at least what internal does
+    tiers = [d.criticality for d in decls]
     scopes = [d.agency_scope for d in decls]
+    inherited = [d.inherited_tier for d in decls if d.inherited_tier]
     return Declaration(
         component_id="+".join(sorted(d.component_id for d in decls)),
         exposure_intent=intent,
         exposure_rationale="; ".join(d.exposure_rationale or NOT_RECORDED for d in decls),
         data=data,
-        mission_critical=any(d.mission_critical for d in decls),
-        agency_scope="single" if all(s == "single" for s in scopes) else "multi",
+        criticality=None if None in tiers else max(tiers, key=tier_rank),
+        agency_scope=None if None in scopes else max(scopes, key=lambda x: SCOPES.index(x or "many")),
         classified_by="; ".join(sorted({d.classified_by or NOT_RECORDED for d in decls})),
         criticality_judged_by="; ".join(sorted({d.criticality_judged_by or NOT_RECORDED for d in decls})),
         undeclared_exposure=any(d.undeclared_exposure for d in decls),
@@ -176,7 +181,22 @@ def merge_declarations(decls: list[Declaration]) -> Declaration | None:
         inherited_data=tuple(sorted({f for d in decls for f in d.inherited_data})),
         perimeter_backed=all(d.perimeter_backed for d in decls),
         ingress_authenticated=all(d.ingress_authenticated for d in decls),
+        inherited_tier=max(inherited, key=tier_rank) if inherited else None,
+        inherited_from=tuple(sorted({c for d in decls for c in d.inherited_from})),
     )
+
+
+def own_tier(decl: Declaration) -> str:
+    """A component's tier before inheritance: its declared tier, critical when none is declared or when it holds PII or
+    CUI (or its data is undeclared, which reads as both)."""
+    if decl.criticality not in TIERS or not decl.data or set(decl.data) & {"pii", "cui"}:
+        return "critical"
+    return decl.criticality or "critical"
+
+
+def tier_rank(tier: str | None) -> int:
+    """A tier's place, lowest first; anything undeclared or unknown ranks as critical, the worst case."""
+    return TIERS.index(tier) if tier in TIERS else len(TIERS) - 1
 
 
 def declaration_gaps(decl: Declaration | None) -> list[str]:
@@ -194,29 +214,44 @@ def declaration_gaps(decl: Declaration | None) -> list[str]:
     return gaps
 
 
-def needs(decl: Declaration | None, profile: dict[str, Any]) -> tuple[dict[str, str], str, str]:
-    """The (c, i, a) needs, the agency scope and the basis: the declaration's, or the fail-safe's for what is missing."""
+def classification(decl: Declaration | None) -> tuple[str, str, str]:
+    """The criticality tier, the agency scope and the basis: the declaration's, raised by the PII and CUI floor and by
+    inheritance along access, or the fail-safe's for what is missing (REQ-PAI-3, -6, -8)."""
     if decl is None:
-        data, mc, scope, basis = FAIL_SAFE_CLASSIFICATION["data"], True, "multi", "fail-safe (unresolved)"
+        return (
+            FAIL_SAFE_CLASSIFICATION["criticality"],
+            FAIL_SAFE_CLASSIFICATION["agency_scope"],
+            "fail-safe (unresolved)",
+        )
+    notes: list[str] = []
+    data = set(decl.data)
+    if not data:
+        data = set(FAIL_SAFE_CLASSIFICATION["data"])
+        notes.append("fail-safe data (no data classification)")
+    if decl.inherited_data:
+        data = (data - {"public"}) | set(decl.inherited_data)
+        notes.append(
+            f"classified as carrying {', '.join(decl.inherited_data)} until an undeclared flow is decided (T47)"
+        )
+    if decl.criticality in TIERS:
+        tier = decl.criticality
+        notes.insert(0, f"declared {tier}")
     else:
-        data = tuple(decl.data or FAIL_SAFE_CLASSIFICATION["data"])
-        mc = decl.mission_critical
-        scope = decl.agency_scope or "multi"
-        basis = "declared" if decl.data else "fail-safe data (no data classification)"
-        if decl.inherited_data:
-            data = tuple(sorted(set(data) - {"public"} | set(decl.inherited_data)))
-            basis += (
-                f"; classified as carrying {', '.join(decl.inherited_data)} until an undeclared flow is decided (T47)"
-            )
-    rank = {lv: n for n, lv in enumerate(NEED_LEVELS)}
-    out = {"c": "low", "i": "low", "a": "low"}
-    for flag in data:
-        for prop, level in profile["needs"][flag].items():
-            out[prop] = max(out[prop], level, key=rank.__getitem__)
-    if mc:
-        for prop, level in profile["needs"]["mission_critical"].items():
-            out[prop] = max(out[prop], level, key=rank.__getitem__)
-    return out, scope, basis
+        tier = "critical"
+        notes.insert(0, "no criticality declared: read as critical (T85)")
+    if data & {"pii", "cui"} and tier != "critical":
+        tier = "critical"
+        notes.append("PII or CUI makes it critical (REQ-PAI-3)")
+    if decl.inherited_tier and tier_rank(decl.inherited_tier) > tier_rank(tier):
+        tier = decl.inherited_tier
+        notes.append(
+            f"{tier}, inherited through access from {', '.join(decl.inherited_from)} until its criticality is judged "
+            "(REQ-PAI-8)"
+        )
+    scope = decl.agency_scope if decl.agency_scope in SCOPES else "many"
+    if decl.agency_scope not in SCOPES:
+        notes.append("no agency scope declared: read as many (T44)")
+    return tier, scope, "; ".join(notes)
 
 
 # -------------------------------------------------------------------------------------------------------- dispositions
@@ -434,47 +469,33 @@ def lev_setting(
 
 
 # --------------------------------------------------------------------------------------------------------------- impact
-def technical_impact(finding: Finding, v: vec.Vector | None, profile: dict[str, Any]) -> tuple[str, str]:
-    """REQ-PAI-7. Under the overlay a recorded Technical Impact takes the vector's place."""
-    if profile["ssvc_overlay"]["automatable_floor"] and finding.ssvc_technical_impact in ("partial", "total"):
-        return finding.ssvc_technical_impact, "ssvc"
-    if v is not None:
-        return ("total" if v.total else "partial"), "vector"
+def severity_band(finding: Finding, profile: dict[str, Any]) -> tuple[str, str]:
+    """REQ-PAI-7: the band of the CVSS base score, else the published fallback from the scanner's severity, else
+    Critical. The overlay does not change it: SSVC's Technical Impact has two values, and the method reads four bands."""
+    score = finding.cvss_score
+    if score is not None:
+        band = "critical" if score >= 9.0 else "high" if score >= 7.0 else "medium" if score >= 4.0 else "low"
+        return band, f"CVSS base score {score:g}"
     sev = (finding.scanner_severity or "").strip().lower()
     fb = profile["severity_fallback"]
-    if sev and fb["mode"] == "technical_impact" and sev in fb["map"]:
+    if sev and fb["mode"] == "band" and sev in fb["map"]:
         return fb["map"][sev], f"severity fallback ({sev})"
-    return "total", "no vector and no mapped severity (REQ-PAI-7)"
+    return "critical", "no base score and no mapped severity (REQ-PAI-7)"
 
 
-def pain(
-    finding: Finding,
-    v: vec.Vector | None,
-    need: dict[str, str],
-    scope: str,
-    ti: str,
-    profile: dict[str, Any],
-) -> tuple[str, dict[str, Any]]:
-    """The rating in three layers (REQ-PAI-1): inputs, a governed combining function, a governed mapping onto the scale.
+def pain(band: str, tier: str, scope: str, profile: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The rating in three layers (REQ-PAI-1): the band and the tier, the governed combining table that turns them into
+    an initial score, and the governed mapping onto the scale by agency count.
 
     Returns the level and the values that produced it, so the rating can be checked by hand.
     """
-    # Without a vector nothing says which of confidentiality, integrity and availability the flaw touches, so all
-    # three count and the highest need decides. The need is the component's (what the data requires), the technical
-    # impact is the flaw's (how much of it an attacker gets), and the profile's table combines them.
-    affected = v.affected if v is not None else ("c", "i", "a")
-    rank = {lv: n for n, lv in enumerate(NEED_LEVELS)}
-    need_met = max((need[p] for p in affected), key=rank.__getitem__) if affected else "low"
-    effect, detail = profile["effect_table"][need_met][ti], "decision table"
-    level = profile["scale"][effect][scope]
-    return level, {
+    initial = profile["initial"][tier][band]
+    return profile["scale"][initial][scope], {
         "function": profile["combining"],
-        "affected": list(affected),
-        "need_met": need_met,
-        "technical_impact": ti,
-        "effect": effect,
-        "scope": scope,
-        "detail": detail,
+        "band": band,
+        "criticality": tier,
+        "initial": initial,
+        "agency_scope": scope,
     }
 
 
@@ -488,12 +509,12 @@ class Evaluation:
     irv_basis: str
     lev: bool
     lev_basis: str
-    pain: str
+    pain: str | None  # None for a false positive, which is not rated (REQ-PAI-1, T86)
     pain_values: dict[str, Any]
-    technical_impact: str
-    technical_impact_basis: str
-    needs: dict[str, str]
-    needs_basis: str
+    band: str
+    band_basis: str
+    criticality: str
+    classification_basis: str
     agency_scope: str
     column: str
     dispositions: list[dict[str, Any]] = field(default_factory=list)
@@ -576,15 +597,18 @@ def evaluate(
         lev_value, lev_basis, check = lev_setting(finding, irv_value, check_record, in_force, chain, today)
     else:
         lev_value, lev_basis = lev(finding, irv_value, v, profile, in_force)
-    need, scope, needs_basis = needs(decl, profile)
-    ti, ti_basis = technical_impact(finding, v, profile)
-    if FULLY_MITIGATED in in_force:
-        level, values = "N0", {"function": "fully mitigated: the scale's lowest level (REQ-PAI-1, T15)"}
+    tier, scope, classification_basis = classification(decl)
+    band, band_basis = severity_band(finding, profile)
+    level: str | None
+    if FALSE_POSITIVE in in_force:
+        level, values = None, {"function": "false positive: not rated (REQ-PAI-1, T86)"}
+    elif FULLY_MITIGATED in in_force:
+        level, values = LOWEST, {"function": "fully mitigated: the scale's lowest level (REQ-PAI-1, T15)"}
     else:
-        level, values = pain(finding, v, need, scope, ti, profile)
+        level, values = pain(band, tier, scope, profile)
         if MITIGATED in in_force:
             after = in_force[MITIGATED].pain_after
-            if after and after < level:
+            if after and level is not None and after < level:
                 values = {**values, "before_mitigation": level, "mitigation": in_force[MITIGATED].disposition_id}
                 level = after
 
@@ -605,7 +629,7 @@ def evaluate(
     if d_on is not None and "mitigation" in values:
         start, basis = datetime.combine(d_on, datetime.min.time(), tzinfo=now.tzinfo), "verified mitigation"
     due = None
-    if group == "open" and start is not None and level != "N0":
+    if group == "open" and start is not None and level is not None and level != LOWEST:
         hours = timeframe_hours(level, col)
         if hours is not None:
             due = start + timedelta(hours=hours)
@@ -656,7 +680,7 @@ def evaluate(
     return Evaluation(
         finding_id=finding.finding_id, resolved=resolved, component_id=decl.component_id if decl else None,
         irv=irv_value, irv_basis=irv_basis, lev=lev_value, lev_basis=lev_basis, pain=level, pain_values=values,
-        technical_impact=ti, technical_impact_basis=ti_basis, needs=need, needs_basis=needs_basis, agency_scope=scope,
+        band=band, band_basis=band_basis, criticality=tier, classification_basis=classification_basis, agency_scope=scope,
         column=col, dispositions=records, group=group, clock_start=start, clock_basis=basis, due_at=due,
         accept_by=accept_by, state=state, gates=gates, queue=queue,
         declared_by={

@@ -23,9 +23,9 @@ def seen(target, found=False, observer="inside-out", age_h=1, source=None, kind=
 
 
 def row(fid, vuln_id=None, *, irv_basis="declared internal", lev_basis="prediction 0.01 < theta 0.1",
-        vector_source="record", needs_basis="declared", resolved=True):  # fmt: skip
+        band_basis="CVSS base score 7.5", classification_basis="declared high", resolved=True):  # fmt: skip
     return {"finding_id": fid, "finding": fid, "vuln_id": vuln_id, "irv_basis": irv_basis, "lev_basis": lev_basis,
-            "vector_source": vector_source, "needs_basis": needs_basis, "resolved": resolved}  # fmt: skip
+            "band_basis": band_basis, "classification_basis": classification_basis, "resolved": resolved}  # fmt: skip
 
 
 def run(decls, obs=(), flows=(), rows=(), vulns=None, inventory=()):
@@ -45,7 +45,7 @@ def test_untagged_resources_an_observer_saw_count_against_declared():
 
 @pytest.mark.spec("req-aydlette-vdr-coverage-2")
 def test_missing_declaration_fields_are_listed_by_component():
-    c = run([D("a", data=()), D("b", intent=None, classified_by="sam", agency_scope="single")], [seen("a"), seen("b")])
+    c = run([D("a", data=()), D("b", intent=None, classified_by="sam", agency_scope="one")], [seen("a"), seen("b")])
     assert c["data_classification"].missing == ("a",) and c["exposure_intent"].missing == ("b",)
     assert c["classified_by"].missing == ("a",) and c["agency_scope"].missing == ("a",)
 
@@ -76,22 +76,25 @@ def test_observed_flows_are_checked_against_declared_flows():
 @pytest.mark.spec("req-aydlette-vdr-coverage-6")
 def test_fail_safe_factors_are_counted_per_row():
     rows = [row("f1"), row("f2", irv_basis="unresolved (fail-safe)", lev_basis="no prediction score (fail-safe)",
-                         vector_source=None, needs_basis="fail-safe (unresolved)", resolved=False)]  # fmt: skip
+                         band_basis="severity fallback (high)", classification_basis="fail-safe (unresolved)",
+                         resolved=False)]  # fmt: skip
     c = run([D("a")], rows=rows)
-    for key in ("irv_on_evidence", "lev_on_evidence", "impact_vector", "needs_declared", "findings_resolved"):
+    for key in ("irv_on_evidence", "lev_on_evidence", "band_score", "classification_declared", "findings_resolved"):
         assert (c[key].covered, c[key].total, c[key].missing) == (1, 2, ("f2",)), key
 
 
 @pytest.mark.spec("req-aydlette-vdr-coverage-7")
-def test_advisory_feeds_apply_only_to_advisories_and_checks_need_a_vector():
-    rows = [row("f1", "CVE-2026-12345"), row("f2", "samsite-check:checkov:CKV_AWS_117", vector_source=None),
-            row("f3", None, vector_source="check-record (decided by sam on 2026-11-19)")]  # fmt: skip
-    vulns = {"CVE-2026-12345": {"cvss_vector": "CVSS:3.1/AV:N", "kev": False, "epss_score": None,
+def test_advisory_feeds_apply_only_to_advisories_and_checks_need_a_band():
+    rows = [row("f1", "CVE-2026-12345"),
+            row("f2", "samsite-check:checkov:CKV_AWS_117", band_basis="no base score and no mapped severity (REQ-PAI-7)"),
+            row("f3", None, band_basis="severity fallback (medium)")]  # fmt: skip
+    vulns = {"CVE-2026-12345": {"cvss_vector": "CVSS:3.1/AV:N", "cvss_score": 9.8, "kev": False, "epss_score": None,
                                 "ssvc_exploitation": "none"}}  # fmt: skip
     c = run([D("a")], rows=rows, vulns=vulns)
     assert c["advisory_kev"].total == 1 and c["advisory_kev"].covered == 1
     assert c["advisory_epss"].missing == ("f1 [CVE-2026-12345]",)
-    assert (c["check_vector"].total, c["check_vector"].missing) == (2, ("f2 [samsite-check:checkov:CKV_AWS_117]",))
+    assert (c["check_band"].total, c["check_band"].missing) == (2, ("f2 [samsite-check:checkov:CKV_AWS_117]",))
+    assert c["advisory_cvss"].covered == 1
 
 
 @pytest.mark.spec("req-aydlette-vdr-lev-19")

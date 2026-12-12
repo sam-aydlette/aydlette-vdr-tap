@@ -34,7 +34,7 @@
      "node": {
       "profile_id": "aydlette-starter",
       "version": "0.1.0",
-      "description": "The method's global defaults (decision-table combining function, needs map, effect and scale tables, severity fallback to technical impact, no SSVC overlay) with a starter theta. Copy it under your own profile_id and govern your own theta.",
+      "description": "The method's global defaults (combining table that moves the severity band down one step per criticality tier, scale table by agency count, severity fallback to a band, no SSVC overlay) with a starter theta. Copy it under your own profile_id and govern your own theta.",
       "document": {
        "theta": 0.1,
        "theta_rationale": "STARTER VALUE, REPLACE IT. The method sets no default for theta (REQ-LEV-2): each provider governs and publishes its own, with its rationale. 0.10 is the value the paper's scenario boxes use and the one FIRST notes is commonly cited; it is here so the profile runs, not because it fits your remediation capacity.",

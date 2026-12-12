@@ -31,8 +31,12 @@ Unauthenticated ingress (kind ``unauth-ingress``): whether a request can reach a
 fresh answer nothing is backed and nothing fails.
 
 Access (kind ``access``): an identity or service (the sender) holds access to a component, or, with `path_found` false
-and no sender, the observer looked and found no holder. Reconciliation does not read it; `access` resolves the holders,
-senders and identities a configuration finding's precondition is checked against (REQ-LEV-11, `upstream`).
+and no sender, the observer looked and found no holder. `access` resolves the holders, senders and identities a
+configuration finding's precondition is checked against (REQ-LEV-11, `upstream`). Reconciliation reads it for one thing:
+criticality follows access both ways (REQ-PAI-8). A component whose criticality no one has judged takes the tier of a
+more critical declared component that holds access to it, or that it holds access to, and is queued until judged. It
+takes the neighbour's own tier, not one the neighbour inherited, so criticality moves one step and does not spread
+across the whole access graph. A holder with no declaration has no tier to give.
 
 What reconciliation backs, for the environmental vector (method/evaluate.py, `environmental`):
 
@@ -47,7 +51,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from .evaluate import ACCOUNT, CREDENTIAL, EXPOSURE_ORDER, NETWORK, Declaration
+from .evaluate import ACCOUNT, CREDENTIAL, EXPOSURE_ORDER, NETWORK, NOT_RECORDED, Declaration, own_tier, tier_rank
 
 INTERNET_PATH = "internet-path"
 FLOW = "flow"
@@ -100,6 +104,8 @@ class ComponentState:
     evidence: list[dict[str, object]] = field(default_factory=list)
     unauthenticated_path: bool | None = None  # None: no fresh unauth-ingress observation
     ingress_evidence: list[dict[str, object]] = field(default_factory=list)
+    inherited_tier: str | None = None  # REQ-PAI-8: a more critical neighbour's tier, until criticality is judged
+    inherited_from: tuple[str, ...] = ()
 
 
 def perimeter_backed(st: ComponentState | None) -> bool:
@@ -165,6 +171,13 @@ def reconcile(
     for f in flows:
         declared_into.setdefault(f.target, []).append(f)
     declared_pairs = {(f.source, f.target) for f in flows}
+
+    # Access, both ways (REQ-PAI-8): who holds access to each component, and what each component holds access to.
+    neighbours: dict[str, set[str]] = {}
+    for o in observations:
+        if o.kind == ACCESS and o.path_found and o.source and fresh(o) and o.source != o.target:
+            neighbours.setdefault(o.target, set()).add(o.source)
+            neighbours.setdefault(o.source, set()).add(o.target)
 
     observed_any: dict[str, bool] = {t: any(o.path_found for o in os_ if fresh(o)) for t, os_ in paths.items()}
 
@@ -277,6 +290,31 @@ def reconcile(
              "fresh": fresh(o), "evidence": o.evidence}
             for o in ingress.get(cid, [])
         ]  # fmt: skip
+
+        # Criticality along access (REQ-PAI-8): only while no one has judged this component's criticality. Merged
+        # declarations join their judges, so one unjudged declaration among several leaves it unjudged.
+        judged = decl.criticality_judged_by
+        if not judged or NOT_RECORDED in judged:
+            mine_tier = own_tier(decl)
+            above = {
+                n: own_tier(declarations[n])
+                for n in neighbours.get(cid, ())
+                if n in declarations and tier_rank(own_tier(declarations[n])) > tier_rank(mine_tier)
+            }
+            if above:
+                top = max(above.values(), key=tier_rank)
+                st.inherited_tier = top
+                st.inherited_from = tuple(sorted(n for n, t in above.items() if t == top))
+                st.queue.append(
+                    {
+                        "kind": "inherited-criticality",
+                        "subject": cid,
+                        "opened_at": opened,
+                        "why": f"declared {decl.criticality or 'no tier'}, but access links it to "
+                        f"{', '.join(st.inherited_from)} ({top}); rated {top} until its criticality is judged",
+                        "options": "judge its criticality and name who judged it, or remove the access",
+                    }
+                )
 
         # What the observations alone suggest. A suggestion is published beside the declaration, never used as one.
         if observed:

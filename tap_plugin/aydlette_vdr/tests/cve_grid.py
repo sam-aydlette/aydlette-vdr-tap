@@ -6,7 +6,7 @@ The scenario (components are computing_core nodes, which this plugin's dependenc
 |---|---|---|---|
 | `www` (web host) | public-edge, public data | path, inside-out and outside-in | F1 Log4Shell (CVE-2021-44228) |
 | `api` (program) | public-backed, PII, Mission Critical, multi-agency; a declared flow from `www` carrying PII | no path | F3 CVE-2022-0179, F6 GHSA-fmf4-pr35-46c2 |
-| `db` (host) | internal, PII and CUI, single agency | no path | F2 CVE-2022-0001, F4 CVE-2022-0303, F7 a configuration check (no record) |
+| `db` (host) | internal, PII and CUI, one agency | no path | F2 CVE-2022-0001, F4 CVE-2022-0303, F7 a configuration check (no record) |
 | `stray` (host) | nothing | nothing | F5 CVE-2026-12345, held by no dataset |
 
 The environmental-vector tests add F8 to `api`: CVE-2019-9514, the HTTP/2 Reset Flood (network, no privileges, no user
@@ -141,9 +141,9 @@ def build_grid() -> dict[str, str]:
     ids["api"] = node("computing_core__program", {"name": "api", "program_name": "api", "runs_on": runs_on})
 
     declarations: dict[str, dict[str, Any]] = {
-        "www": {"exposure_intent": "public-edge", "data": ["public"], "agency_scope": "multi"},
-        "api": {"exposure_intent": "public-backed", "data": ["pii"], "mission_critical": True, "agency_scope": "multi"},
-        "db": {"exposure_intent": "internal", "data": ["pii", "cui"], "agency_scope": "single"},
+        "www": {"exposure_intent": "public-edge", "data": ["public"], "agency_scope": "many"},
+        "api": {"exposure_intent": "public-backed", "data": ["pii"], "criticality": "critical", "agency_scope": "many"},
+        "db": {"exposure_intent": "internal", "data": ["pii", "cui"], "agency_scope": "one"},
     }
     for comp, fields in declarations.items():
         d = node("aydlette_vdr__declaration", {"source": SOURCE, "declaration_key": comp, "classified_by": "data owner",

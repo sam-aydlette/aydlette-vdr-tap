@@ -124,7 +124,7 @@ def _declaration(row: ComponentDeclaration, target: str) -> m.Declaration:
         exposure_intent=row.exposure_intent,
         exposure_rationale=row.exposure_rationale,
         data=tuple(row.data or ()),
-        mission_critical=bool(row.mission_critical),
+        criticality=row.criticality,
         agency_scope=row.agency_scope,
         classified_by=row.classified_by,
         criticality_judged_by=row.criticality_judged_by,
@@ -258,6 +258,8 @@ def evaluate_rows(
                 inherited_data=st.inherited_data,
                 perimeter_backed=rc.perimeter_backed(st),
                 ingress_authenticated=rc.ingress_authenticated(st),
+                inherited_tier=st.inherited_tier,
+                inherited_from=st.inherited_from,
             )
         )
 
@@ -318,6 +320,7 @@ def evaluate_rows(
                 first_detected_at=f.first_detected_at,
                 first_evaluated_at=facts.first_evaluated_at if facts else None,
                 cvss_vector=vector,
+                cvss_score=vuln.cvss_score if vuln is not None else None,
                 vector_source=vector_source,
                 scanner_severity=facts.scanner_severity if facts else None,
                 access=(facts.access_network, facts.access_privileges, facts.access_user_interaction)
@@ -438,7 +441,7 @@ def aydlette_summary(search: Search, inputs: dict[str, Any], *, db_alias: str, l
     summary = {
         "findings": len({r["finding_id"] for r in rows}),
         "rows": len(rows),
-        "by_pain": dict(sorted(Counter(r["pain"] for r in rows).items())),
+        "by_pain": dict(sorted(Counter(r["pain"] or "not rated" for r in rows).items())),
         "by_column": dict(Counter(r["column"] for r in rows)),
         "by_group": dict(Counter(r["group"] for r in rows)),
         "by_state": dict(Counter(r["state"] for r in rows)),

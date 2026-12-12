@@ -149,3 +149,63 @@ def test_public_backed_with_a_direct_path_is_undeclared_exposure():
     """Figure 6: a backed component has no direct path. One reachable around its front is drift (G4)."""
     st = run([D("fn", "public-edge"), D("api", "public-backed")], [path("api", True)])["api"]
     assert st.cell == "undeclared-exposure" and st.g4
+
+
+# ------------------------------------------------------------------------------------------- criticality along access
+def tiered(cid, tier, judged_by=None):
+    return Declaration(cid, exposure_intent="internal", data=("internal",), criticality=tier,
+                       criticality_judged_by=judged_by)  # fmt: skip
+
+
+def holds(holder, target, age_h=1):
+    return Observation(f"access:{holder}>{target}", "inside-out", "access", target, True, NOW - timedelta(hours=age_h),
+                       source=holder)  # fmt: skip
+
+
+def rated(decls, obs, cid, score=8.0):
+    """Evaluate a finding on `cid` with the declaration reconciliation hands over, as the Search does."""
+    from dataclasses import replace
+
+    from tap_plugin.aydlette_vdr.method import profile as prof
+    from tap_plugin.aydlette_vdr.method.evaluate import Finding, evaluate
+
+    st = run(decls, obs)[cid]
+    decl = replace({d.component_id: d for d in decls}[cid], inherited_tier=st.inherited_tier,
+                   inherited_from=st.inherited_from)  # fmt: skip
+    profile = prof.validate({"profile_id": "t", "version": "1", "theta": 0.1, "theta_rationale": "t"},
+                            ("N1", "N2", "N3", "N4", "N5"))  # fmt: skip
+    e = evaluate(Finding("f", cvss_score=score, first_detected_at=NOW), [decl], [], profile, now=NOW,
+                 timeframe_hours=lambda p, c: None, max_overdue_hours=None, top_level="N5")  # fmt: skip
+    return st, e
+
+
+@pytest.mark.spec("req-aydlette-vdr-pain-14")
+def test_t87_a_role_a_critical_function_holds_is_rated_critical_and_queued():
+    st, e = rated([tiered("fn", "critical"), tiered("role", "low")], [holds("fn", "role")], "role")
+    assert [q["kind"] for q in st.queue] == ["inherited-criticality"]
+    assert e.criticality == "critical" and "fn" in e.classification_basis and "REQ-PAI-8" in e.classification_basis
+
+
+@pytest.mark.spec("req-aydlette-vdr-pain-15")
+def test_t88_a_judged_tier_stands_and_is_not_queued():
+    decls = [tiered("fn", "critical"), tiered("role", "low", judged_by="mission owner")]
+    st, e = rated(decls, [holds("fn", "role")], "role")
+    assert not st.queue and st.inherited_tier is None and e.criticality == "low"
+
+
+@pytest.mark.spec("req-aydlette-vdr-pain-16")
+def test_t89_a_build_job_holding_a_critical_role_is_rated_critical():
+    st, e = rated([tiered("job", "low"), tiered("role", "critical")], [holds("job", "role")], "job")
+    assert [q["kind"] for q in st.queue] == ["inherited-criticality"]
+    assert e.criticality == "critical" and "role" in e.classification_basis
+
+
+@pytest.mark.spec("req-aydlette-vdr-pain-14")
+def test_criticality_moves_one_step_and_stale_or_undeclared_access_gives_none():
+    """A bucket the role holds does not take the function's tier through the role, and a holder with no declaration or
+    a stale observation passes on nothing."""
+    decls = [tiered("fn", "critical"), tiered("role", "low"), tiered("bucket", "low")]
+    obs = [holds("fn", "role"), holds("role", "bucket")]
+    assert run(decls, obs)["bucket"].inherited_tier is None
+    assert run([tiered("role", "low")], [holds("ghost", "role")])["role"].inherited_tier is None
+    assert run([tiered("fn", "critical"), tiered("role", "low")], [holds("fn", "role", age_h=48)])["role"].queue == []

@@ -10,6 +10,8 @@ from . import _common as c
 
 EXPOSURE = ("public-edge", "public-backed", "internal")
 DATA = ("public", "internal", "pii", "cui")
+TIERS = ("critical", "high", "moderate", "low")
+SCOPES = ("none", "one", "many")
 
 
 class ComponentDeclaration(BaseModel):
@@ -25,7 +27,7 @@ class ComponentDeclaration(BaseModel):
     ENTITY_NAME: ClassVar[str] = "Component Declaration"
     ENTITY_DESCRIPTION: ClassVar[str] = (
         "A component's declared exposure intent (public-edge, public-backed, internal) and data classification "
-        "(public, internal, PII, CUI, Mission Critical, agency scope), with who classified it."
+        "(public, internal, PII, CUI), criticality tier and agency scope, with who classified and judged it."
     )
     ENTITY_ICON: ClassVar[str] = "declaration"
     DEFAULT_DIMENSIONS: ClassVar[dict[str, str]] = c.DIMENSIONS
@@ -38,8 +40,8 @@ class ComponentDeclaration(BaseModel):
         "exposure_intent": c.enum(*EXPOSURE),
         "exposure_rationale": c.OPT_STR,
         "data": {"type": "array", "items": {"type": "string", "enum": list(DATA)}, "uniqueItems": True},
-        "mission_critical": c.BOOL,
-        "agency_scope": c.enum("single", "multi"),
+        "criticality": c.enum(*TIERS),
+        "agency_scope": c.enum(*SCOPES),
         "classified_by": c.OPT_STR,
         "criticality_judged_by": c.OPT_STR,
         "note": {"type": "string"},
@@ -54,10 +56,13 @@ class ComponentDeclaration(BaseModel):
     data = models.JSONField(
         blank=True, default=list, help_text="public | internal | pii | cui; empty = not declared (G5)."
     )
-    mission_critical = c.flag("The mission depends on the component staying correct and available.")
-    agency_scope = c.opt_char(8, "single or multi. Null = multi (REQ-PAI-3, T44).")
+    criticality = c.opt_char(16, "critical, high, moderate or low. Null = critical (REQ-PAI-3, T85).")
+    agency_scope = c.opt_char(8, "none, one or many. Null = many (REQ-PAI-3, T44).")
     classified_by = c.opt_char(255, "Who classified the data. Null is published as not recorded (T54).")
-    criticality_judged_by = c.opt_char(255, "Who judged mission criticality. Null is published as not recorded.")
+    criticality_judged_by = c.opt_char(
+        255,
+        "Who judged criticality. Null is published as not recorded, and the tier may be inherited along access (REQ-PAI-8).",
+    )
     note = c.text("Anything else about the declaration, such as where it was derived from.")
 
     class Meta(BaseModel.Meta):

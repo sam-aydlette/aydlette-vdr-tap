@@ -21,7 +21,7 @@ from ..method import reconcile as rc
 from .pain import CARRIES, _as_of, _inputs, _pairs, evaluate_rows, load_reconcile_inputs
 from .schema import COVERAGE_INPUT_SCHEMA
 
-VULN_FIELDS = ("vuln_id", "cvss_vector", "kev", "epss_score", "ssvc_exploitation")
+VULN_FIELDS = ("vuln_id", "cvss_vector", "cvss_score", "kev", "epss_score", "ssvc_exploitation")
 
 
 def aydlette_coverage(search: Search, inputs: dict[str, Any], *, db_alias: str, layer: str = "full") -> dict[str, Any]:

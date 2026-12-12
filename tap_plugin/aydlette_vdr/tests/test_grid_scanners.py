@@ -84,7 +84,7 @@ def test_every_open_detection_from_both_scanners_is_rated_and_nothing_else(grid)
 def test_one_flaw_reported_by_two_scanners_is_rated_alike(grid):
     r = rows()
     t, q = r[T_LOG4SHELL_WEB], r[Q_LOG4SHELL_WEB]
-    same = ("irv", "irv_basis", "lev", "lev_basis", "technical_impact", "pain", "column", "due_at", "gates")
+    same = ("irv", "irv_basis", "lev", "lev_basis", "band", "pain", "column", "due_at", "gates")
     assert {k: t[k] for k in same} == {k: q[k] for k in same}
     assert (t["irv_basis"], t["lev_basis"]) == ("declared public-edge", "known exploited (KEV)")
     # KEV's own due date replaces the timeframe, and it passed years ago: G1 on both.
@@ -109,9 +109,11 @@ def test_evidence_moves_scanner_findings_out_of_the_urgent_column(grid):
     assert r[T_KERNEL_DB_BHI]["lev_basis"] == r[Q_KERNEL_APP]["lev_basis"] == "prediction 0.0005 < theta 0.1"
     moved = (T_RESET_FLOOD_APP, Q_RESET_FLOOD_DB, T_KERNEL_DB_BHI, Q_KERNEL_APP)
     assert {r[k]["column"] for k in moved} == {"nlev"}
-    # Each has a deadline many times the 96 hours the same rating takes when reachable and likely exploitable.
-    assert all((hours(r[k]) or 0) > 1000 and r[k]["state"] == "on time" for k in moved)
-    assert r[Q_FRAMEWORK_APP]["pain"] == "N4" and hours(r[Q_FRAMEWORK_APP]) == 96
+    # Each has a deadline many times the 96 hours an N4 takes when reachable and likely exploitable.
+    assert flood["pain"] == "N4" and all((hours(r[k]) or 0) > 1000 and r[k]["state"] == "on time" for k in moved)
+    # The framework flaw (base 6.3, the Medium band) on app01, which holds PII and so is critical: N2, reachable and
+    # likely exploitable.
+    assert r[Q_FRAMEWORK_APP]["pain"] == "N2" and hours(r[Q_FRAMEWORK_APP]) == 1152
     rec = {x["component"]: x for x in aydlette_reconcile(None, {"now": s.NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
     assert rec[grid["app01"]]["ingress_authenticated"] and rec[grid["db01"]]["perimeter_backed"]
 
@@ -119,19 +121,19 @@ def test_evidence_moves_scanner_findings_out_of_the_urgent_column(grid):
 @pytest.mark.spec("req-aydlette-vdr-grid-13")
 def test_what_the_scanner_or_the_inventory_cannot_say_takes_the_worst_case(grid):
     r = rows()
-    # A host nobody declared: reachable, the fail-safe classification, and overdue on the short timeframe.
+    # A host nobody declared: reachable and the fail-safe classification. Its Medium band makes it N2, on time.
     lab = r[T_FRAMEWORK_LAB]
     assert (lab["resolved"], lab["irv_basis"]) == (False, "unresolved (fail-safe)")
-    assert lab["needs"] == {"c": "high", "i": "high", "a": "high"} and lab["agency_scope"] == "multi"
-    assert lab["lev_basis"] == "prediction 0.21 >= theta 0.1" and lab["state"] == "overdue" and lab["gates"]["G3"]
-    # A plugin with no CVE has no record: access is unknown, and impact comes from the scanner's severity word.
+    assert lab["criticality"] == "critical" and lab["agency_scope"] == "many"
+    assert lab["lev_basis"] == "prediction 0.21 >= theta 0.1" and lab["pain"] == "N2" and lab["state"] == "on time"
+    # A plugin with no CVE has no record: access is unknown, and the band comes from the scanner's severity word.
     cert = r[T_CERT_WEB]
     assert cert["lev_basis"] == "floor: access unknown, read as the worst case"
-    assert cert["technical_impact_basis"] == "severity fallback (medium)"
+    assert cert["band_basis"] == "severity fallback (medium)"
     # A CVE whose record has no vector and no score, on an internal host: not reachable, still likely exploitable.
     bare = r[T_KERNEL_DB_0303]
     assert (bare["irv"], bare["lev"], bare["lev_basis"]) == (False, True, "no prediction score (fail-safe)")
-    assert bare["column"] == "lev_nirv" and bare["technical_impact_basis"] == "severity fallback (medium)"
+    assert bare["column"] == "lev_nirv" and bare["band_basis"] == "severity fallback (medium)"
     # A detection the scanner could not confirm, and one that was fixed and came back, are open findings.
     assert Q_KERNEL_APP in r and T_KERNEL_DB_BHI in r
 

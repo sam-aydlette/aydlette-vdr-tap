@@ -108,13 +108,15 @@ def build_evaluations(
             counts["no_exposure"] += 1
             continue
         irv, lev = any(r["irv"] for r in rs), any(r["lev"] for r in rs)
-        pain = max((r["pain"] for r in rs), key=LEVELS.index)
+        order = ("N0", *LEVELS)  # N0 is the method's own lowest level; a false positive is not rated
+        pain = max((r["pain"] for r in rs if r["pain"]), key=order.index, default="not rated")
         first = rs[0]
         rationale = (
             f"PAIN {pain} (not stored: this method hands over no PAIN). {profile} "
             + " ".join(
                 f"[{r.get('vuln_id') or 'no CVE'}] IRV {r['irv']}: {r['irv_basis']}. LEV {r['lev']}: "
-                f"{r['lev_basis']}. PAIN {r['pain']}: needs {r['needs_basis']}."
+                f"{r['lev_basis']}. PAIN {r['pain'] or 'not rated'}: band {r['band']} ({r['band_basis']}), "
+                f"criticality {r['criticality']} ({r['classification_basis']})."
                 for r in rs
             )  # fmt: skip
         )

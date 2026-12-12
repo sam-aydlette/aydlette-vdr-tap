@@ -134,9 +134,9 @@ def build_grid() -> dict[str, str]:
         ids[host] = str(made.entity_id)
 
     declarations: dict[str, dict[str, Any]] = {
-        "web01": {"exposure_intent": "public-edge", "data": ["public"], "agency_scope": "multi"},
-        "app01": {"exposure_intent": "public-backed", "data": ["pii"], "agency_scope": "multi"},
-        "db01": {"exposure_intent": "internal", "data": ["pii", "cui"], "agency_scope": "single"},
+        "web01": {"exposure_intent": "public-edge", "data": ["public"], "agency_scope": "many"},
+        "app01": {"exposure_intent": "public-backed", "data": ["pii"], "agency_scope": "many"},
+        "db01": {"exposure_intent": "internal", "data": ["pii", "cui"], "agency_scope": "one"},
     }
     for host, fields in declarations.items():
         d = node("aydlette_vdr__declaration", {"source": DECLARATIONS, "declaration_key": host,

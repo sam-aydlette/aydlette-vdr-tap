@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Impact follows the paper's new model (REQ-PAI-1, -3, -4, -6 to -8; T44, T48, T61, T62, T84 to T89). The initial score
+  is the CVSS base score's severity band, moved down one band for each criticality tier below critical; PII or CUI makes
+  a component critical; the scale places it by agency count, and a component serving no agency is N0. A false positive
+  in force is not rated. The needs map, the effect table and technical impact are gone, and a check record's vector no
+  longer affects impact.
+- A component whose criticality no one has judged takes the tier of a more critical declared component it holds access
+  to or that holds access to it, and is queued (`inherited-criticality`) until judged.
+- Declarations replace `mission_critical` with `criticality` (critical, high, moderate, low; empty reads as critical),
+  and agency scope is none, one or many (empty reads as many). Migration `0003_criticality` moves Mission Critical to
+  `critical` and single and multi to one and many.
+- The severity fallback maps `informational` as well as `info` to the Low band.
 - Configuration findings get LEV from the paper's "When the flaw is a setting" (REQ-LEV-9 to -12, T75 to T83). Each
   check's governed record names its precondition, network, credential or account, and the precondition is checked
   against the holders, senders and identities the grid shows. A check with no record in force stays LEV.

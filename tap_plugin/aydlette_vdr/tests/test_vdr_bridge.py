@@ -15,7 +15,7 @@ PROFILE = {"profile_id": "p", "version": "1", "sha256": "ab" * 32}
 
 def row(fid="f1", cid="c1", irv=False, basis="declared internal", lev=False, pain="N2", vuln=None):
     return {"finding_id": fid, "finding_source": "scan", "source_key": f"k-{fid}", "component_id": cid, "irv": irv,
-            "irv_basis": basis, "lev": lev, "lev_basis": "below theta", "pain": pain, "needs_basis": "declared",
+            "irv_basis": basis, "lev": lev, "lev_basis": "below theta", "pain": pain, "band": "high", "band_basis": "CVSS base score 7.5", "criticality": "high", "classification_basis": "declared high",
             "vuln_id": vuln}  # fmt: skip
 
 

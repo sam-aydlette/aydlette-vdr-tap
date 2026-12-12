@@ -18,7 +18,7 @@ FedRAMP's VDR rules turn on three answers per finding: is it reachable from the 
 The method is the paper's; this plugin is one implementation of it. The pure core (`method/`) has no TAP or Django import, so the Appendix B conformance tests run on it directly and a provider can run it outside TAP.
 
 **Provenance markers.**
-- *Documented:* Appendix A (requirements) and Appendix B (conformance tests) of the paper, as published at samaydlette.com commit `74db8b7` (2026-12-10). Requirement text below is quoted from it.
+- *Documented:* Appendix A (requirements) and Appendix B (conformance tests) of the paper, as proposed in samaydlette.com PR #688 at commit `0d1cf5e` (2026-12-12), not yet merged; this line moves to the merge commit when it merges. Requirement text below is quoted from it.
 - *Observed:* the r20x TAP session running samaydlette.com's aws_core sweep (2026-11-18 and 2026-11-19).
 - *Designed:* the plugin's own features (Searches, the fedramp_20x_vdr bridge, coverage).
 
@@ -42,7 +42,7 @@ Each requirement groups the paper's requirements for one part of the method. Its
 | --- | --- | :---: | --- |
 | req-aydlette-vdr-rules | [Rules As Data](#rules-as-data) | In Development | Timeframes, the overdue limit and the impact scale come from fedramp_20x_vdr's seeded rows; every output records them. |
 | req-aydlette-vdr-sources | [One Finding Stream](#one-finding-stream) | In Development | Every open compliance finding is evaluated, with or without a CVE; SDR entries and control-statement findings are not built. |
-| req-aydlette-vdr-declarations | [Component Declarations](#component-declarations) | In Development | Exposure intent, data classification, Mission Critical and agency scope per component, with who decided; no defaults. |
+| req-aydlette-vdr-declarations | [Component Declarations](#component-declarations) | In Development | Exposure intent, data classification, criticality tier and agency scope per component, with who decided; no defaults. |
 | req-aydlette-vdr-reconcile | [Reconciliation](#reconciliation) | Implemented | Figure 6: declared intent and flows against what the observers saw; G4, G5 and G7; flows carry classification. |
 | req-aydlette-vdr-irv | [Internet Reachability](#internet-reachability) | In Development | Figure 5: unresolved is IRV; narrowing and tested deflection lower it; nothing else does. |
 | req-aydlette-vdr-lev | [Likely Exploitability](#likely-exploitability) | In Development | Figure 7 and the SSVC overlay, first match deciding; θ governed; overrides only by disposition. |
@@ -120,18 +120,18 @@ RID: `req-aydlette-vdr-declarations`
 
 Status: `In Development`
 
-A `aydlette_vdr__declaration` stamps a component's node with its exposure intent (public-edge, public-backed, internal), data classification (public, internal, PII, CUI), Mission Critical flag and agency scope, and names who classified the data and who judged criticality. There is no default: a missing intent or classification fails G5, a missing scope is multi-agency, and a missing decider is published as not recorded. Several declarations on one node merge to the most exposed and most sensitive. An adapter writes declarations; for AWS, aydlette-vdr-aws-tap reads them from tags, and its `Component` tag is the template identifier of REQ-IRV-7.
+A `aydlette_vdr__declaration` stamps a component's node with its exposure intent (public-edge, public-backed, internal), data classification (public, internal, PII, CUI), criticality tier (critical, high, moderate, low) and agency scope (none, one, many), and names who classified the data and who judged criticality. There is no default: a missing intent or classification fails G5, a missing tier is critical, a missing scope is many agencies, and a missing decider is published as not recorded. Several declarations on one node merge to the most exposed and most sensitive. An adapter writes declarations; for AWS, aydlette-vdr-aws-tap reads them from tags, and its `Component` tag is the template identifier of REQ-IRV-7.
 
 #### From the paper
 
 - **REQ-IRV-1**: Every inventory component MUST declare exposure_intent as public-edge, public-backed or internal, with a one-sentence rationale. There is no default.
 - **REQ-IRV-7**: A resource created from a template MUST carry the template’s identifier and MUST inherit its exposure intent, classification and flows. A resource with neither a template identifier nor an exact match MUST be unresolved.
 - **REQ-IRV-13**: Every component MUST publish whether it is publicly exposed, derived from its exposure intent: yes for public-edge, no otherwise.
-- **REQ-PAI-3**: Every component MUST declare its data classification (public, internal, or one or both of PII and CUI), MAY carry the Mission Critical flag, and SHOULD declare its agency scope. A missing data classification MUST fail G5. A missing scope MUST be treated as multi-agency. Each declaration MUST name who classified its data and who judged its criticality. A missing name MUST be published as not recorded.
+- **REQ-PAI-3**: Every component MUST declare its data classification (public, internal, or one or both of PII and CUI), and SHOULD declare its criticality (critical, high, moderate or low) and its agency scope (none, one or many). A missing data classification MUST fail G5. A missing criticality MUST be treated as critical, and a missing scope as many agencies. A component that holds PII or CUI MUST be rated critical. Each declaration MUST name who classified its data and who judged its criticality. A missing name MUST be published as not recorded.
 
 #### Implementation
 
-`models/declaration.py`; `method/evaluate.py` (`merge_declarations`, `declaration_gaps`, `needs`).
+`models/declaration.py`; `method/evaluate.py` (`merge_declarations`, `declaration_gaps`, `classification`).
 
 #### Acceptance Criteria
 
@@ -139,7 +139,7 @@ A `aydlette_vdr__declaration` stamps a component's node with its exposure intent
 | --- | --- | :---: | --- | --- |
 | req-aydlette-vdr-declarations-1 | No exposure intent fails G5 | Implemented | T6: A component with no exposure_intent fails G5. | `test_t6_no_exposure_intent_fails_g5` |
 | req-aydlette-vdr-declarations-2 | No data classification fails G5 | Implemented | T43: A component with exposure intent but no data classification fails G5. | `test_t43_exposure_intent_without_data_class_fails_g5` |
-| req-aydlette-vdr-declarations-3 | No agency scope is multi-agency | Implemented | T44: A component with no declared agency scope is treated as multi-agency. | `test_t44_no_agency_scope_is_multi_agency` |
+| req-aydlette-vdr-declarations-3 | No agency scope is many agencies | Implemented | T44: A component with no declared agency scope is treated as serving many agencies. | `test_t44_no_agency_scope_is_many_agencies` |
 | req-aydlette-vdr-declarations-4 | An unrecorded classifier is published | Implemented | T54: A component flagged CUI with no record of who classified it keeps the flag; who classified it is published as not recorded. | `test_t54_missing_classifier_is_published_as_not_recorded` |
 | req-aydlette-vdr-declarations-5 | Public-backed is IRV and not publicly exposed | Implemented | T63: A component declared public-backed: its findings are IRV, and it is published as not publicly exposed. | `test_t63_public_backed_is_irv`, `test_t63_public_backed_is_not_publicly_exposed` |
 | req-aydlette-vdr-declarations-6 | Merged declarations take the worst | Implemented | REQ-IRV-1: Several declarations on one component merge to the most exposed intent and the most sensitive classification. | `test_merge_takes_most_exposed_and_most_sensitive` |
@@ -285,7 +285,7 @@ RID: `req-aydlette-vdr-env`
 
 Status: `Implemented`
 
-The method reads one CVSS vector per finding: the newest CVSS version the enricher holds. Before reachability, LEV and impact read it, CVSS Environmental metrics are set where reconciliation backs them, and only there. Nobody chooses a number: the vector comes from the record, the security requirements (CR, IR, AR) are the needs map's, which the decision table already weighs, and each modified metric comes from evidence. No separate scoring function is applied.
+The method reads one CVSS vector per finding: the newest CVSS version the enricher holds. Before reachability, LEV and impact read it, CVSS Environmental metrics are set where reconciliation backs them, and only there. Nobody chooses a number: the vector comes from the record, and each modified metric comes from evidence. The vector feeds likely exploitability only; impact reads the base score's band (REQ-PAI-7). No separate scoring function is applied.
 
 - **Modified Attack Vector Adjacent** when the perimeter is backed: declared internal, Figure 6 consistent, a fresh observation found no path from the internet, and G4, G5 and G7 pass (the same evidence that backs `internet_reachable = false` in the bridge).
 - **Modified Privileges Required Low** when authenticated ingress is backed: a fresh `unauth-ingress` observation found no ingress that takes unauthenticated requests, and none found one; Figure 6 is consistent; no undeclared flow was observed into the component; and G4, G5 and G7 pass. The observation speaks only to requests: an adapter answers only for components reached through requests it can see.
@@ -317,33 +317,42 @@ RID: `req-aydlette-vdr-pain`
 
 Status: `In Development`
 
-The rating combines the vulnerability's technical impact, the properties its vector touches and the component's needs (from its classification), through a governed combining function (the decision tables; a profile that changes them publishes the deviation), onto the rules' scale. A fully mitigated finding is the scale's lowest level. The vocabulary, needs map and tables are global; a profile's deviations are published.
+The rating combines the CVSS base score's severity band (Low, Medium, High, Critical; else the scanner's severity, else Critical) with the component's criticality tier, through a governed combining table that by default moves the band down one step for each tier below critical, and places the result on the rules' scale by agency count (none is N0). A component holding PII or CUI is critical, and a component whose criticality no one has judged takes the tier of a more critical component it shares access with, and is queued (REQ-PAI-8). A false positive in force is not rated, and a fully mitigated finding is the scale's lowest level. The vocabulary and the default tables are global; a profile's deviations are published.
 
 #### From the paper
 
-- **REQ-PAI-1**: The impact rating MUST be computed in three layers: inputs from the vulnerability’s technical impact, the properties its severity vector says it touches, and the component’s classification; a governed combining function, by default the tables in Impact; and a governed mapping onto the scale from the rules. A fully mitigated finding MUST receive the scale’s lowest level.
+- **REQ-PAI-1**: The impact rating MUST be computed in three layers: inputs from the vulnerability’s CVSS base severity band and the component’s classification; a governed combining function, by default the table in Impact; and a governed mapping onto the scale from the rules, by number of agencies. A fully mitigated finding MUST receive the scale’s lowest level. A false positive MUST NOT be rated.
 - **REQ-PAI-2**: Every rating change MUST be appended with its time and reason.
-- **REQ-PAI-4**: The classification vocabulary, the default map from classification to needs and the default impact tables MUST be global. A provider that deviates from any of them MUST publish the deviation.
-- **REQ-PAI-6**: The fail-safe classification MUST be PII, CUI, Mission Critical and multi-agency.
-- **REQ-PAI-7**: Technical impact MUST be read from the severity vector: total when confidentiality and integrity are both High, partial otherwise. Where there is no vector, the published fallback from the scanner’s severity MUST apply. Where neither exists, it MUST be total. Under the SSVC overlay, a published Technical Impact takes the vector’s place.
+- **REQ-PAI-4**: The classification vocabulary, the default combining table and the default scale mapping MUST be global. A provider that deviates from any of them MUST publish the deviation.
+- **REQ-PAI-6**: The fail-safe classification MUST be PII, CUI, critical and many agencies.
+- **REQ-PAI-7**: The severity band MUST be read from the CVSS base score. Where there is no score, the published fallback from the scanner’s severity MUST set the band. Where neither exists, the band MUST be Critical.
+- **REQ-PAI-8**: A component that a more critical component holds access to, or that holds access to a more critical component, MUST be rated at that component’s criticality until a declaration names who judged its criticality. Until then it MUST be queued, and each rating on it MUST name the component it inherited from.
 
 #### Implementation
 
-`method/evaluate.py` (`technical_impact`, `needs`, `pain`); `method/profile.py` (`GLOBAL_DEFAULTS`, `deviations`, `digest`); `method/vector.py`.
+`method/evaluate.py` (`severity_band`, `classification`, `own_tier`, `pain`); `method/reconcile.py` (criticality along access); `method/profile.py` (`GLOBAL_DEFAULTS`, `deviations`, `digest`).
 
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
 | req-aydlette-vdr-pain-1 | Fully mitigated is the lowest level | Implemented | T15: A finding recorded not affected because a control protects it is fully mitigated at the scale's lowest level, never a false positive. | `test_t15_t23_fully_mitigated_is_n0_never_a_false_positive` |
-| req-aydlette-vdr-pain-2 | Availability-only on CUI is the Medium need | Implemented | T48: An availability-only flaw on a CUI component that is not Mission Critical. Then: Weighed at the Medium availability need. | `test_t48_availability_only_on_cui_not_mission_critical_is_medium_need` |
-| req-aydlette-vdr-pain-3 | Availability, partial, High need, multi-agency is N4 | Implemented | T61: Availability-only flaw with partial technical impact on a component with a High availability need, multi-agency. Then: N4. | `test_t61_availability_partial_high_need_multi_is_n4` |
-| req-aydlette-vdr-pain-4 | C and I High is total | Implemented | T62: A vector marks confidentiality and integrity High; no SSVC overlay. Then: Technical impact total. | `test_t62_c_and_i_high_is_total` |
-| req-aydlette-vdr-pain-5 | No vector and no severity is total | Implemented | REQ-PAI-7: With neither a vector nor a scanner severity, technical impact is total. | `test_no_vector_no_severity_is_total` |
-| req-aydlette-vdr-pain-6 | The severity fallback keeps the fail-safe | Implemented | REQ-PAI-6: The scanner-severity fallback goes through the classification, and a fallback straight to the scale is refused. | `test_severity_fallback_goes_through_the_classification_so_the_fail_safe_holds`, `test_a_fallback_straight_to_the_scale_is_refused` |
+| req-aydlette-vdr-pain-2 | PII or CUI makes it critical | Implemented | T48: An availability-only flaw with a 7.5 base score, on a CUI component declared low criticality. Then: Rated as critical: initial score High. | `test_t48_availability_only_on_cui_declared_low_is_rated_critical` |
+| req-aydlette-vdr-pain-3 | Moderate moves Critical to Medium | Implemented | T61: A flaw with a 9.8 base score on a moderate-criticality component holding internal data, serving one agency. Then: Initial score Medium; N2. | `test_t61_critical_score_on_moderate_internal_one_agency_is_medium_n2` |
+| req-aydlette-vdr-pain-4 | No score and no severity is Critical | Implemented | T62: A finding with no CVSS score and no scanner severity. Then: Band Critical. | `test_t62_no_score_and_no_severity_is_the_critical_band` |
+| req-aydlette-vdr-pain-5 | No score takes the severity fallback | Implemented | REQ-PAI-7: With no base score, the published fallback from the scanner's severity sets the band. | `test_no_score_takes_the_published_severity_fallback` |
+| req-aydlette-vdr-pain-6 | The severity fallback keeps the fail-safe | Implemented | REQ-PAI-6: The scanner-severity fallback sets the band only, so an unresolved finding stays critical and many agencies, and a fallback straight to the scale is refused. | `test_severity_fallback_goes_through_the_classification_so_the_fail_safe_holds`, `test_a_fallback_straight_to_the_scale_is_refused` |
 | req-aydlette-vdr-pain-7 | Deviations are published | Implemented | REQ-PAI-4: The global defaults have no deviations; a profile's departures are listed by path. | `test_the_global_defaults_have_no_deviations` |
-| req-aydlette-vdr-pain-8 | The worked scenario | Implemented | REQ-PAI-1: The paper's HTTP/2 flood scenario rates the docs site N1 and the filing API N4. | `test_scenario_http2_flood_docs_site_n1_filing_api_n4` |
+| req-aydlette-vdr-pain-8 | The worked scenario | Implemented | REQ-PAI-1: The paper's HTTP/2 flood scenario rates the low-criticality docs site N1 and the filing API, critical through its CUI, N4. | `test_scenario_http2_flood_docs_site_n1_filing_api_n4` |
 | req-aydlette-vdr-pain-9 | Rating changes are appended | Backlog | REQ-PAI-2: Every rating change is appended with its time and reason. | The plugin computes ratings on read and keeps no history. |
+| req-aydlette-vdr-pain-10 | The default combining table | Implemented | REQ-PAI-1: The band moves down one step for each tier below critical, never below Low: a critical tier is the band itself and a low tier is Low. | `test_each_tier_below_critical_moves_the_band_down_one_step` |
+| req-aydlette-vdr-pain-11 | No agency is N0 | Implemented | T84: A component declared to serve no agency; a flaw with a 9.8 base score. Then: N0. | `test_t84_a_component_serving_no_agency_is_n0_with_no_deadline` |
+| req-aydlette-vdr-pain-12 | No criticality is critical | Implemented | T85: A component with no declared criticality. Then: Rated as critical. | `test_t85_no_declared_criticality_is_rated_critical` |
+| req-aydlette-vdr-pain-13 | A false positive is not rated | Implemented | T86: A finding with a false-positive disposition in force. Then: Not rated. | `test_t86_a_false_positive_is_not_rated` |
+| req-aydlette-vdr-pain-14 | A held component inherits | Implemented | T87: A flaw on a role declared low criticality, whose criticality no one has judged. A critical function holds access to the role. Then: Queued. Rated as critical, and the rating names the function. The tier moves one step, from a declared neighbour's own tier, over fresh access observations. | `test_t87_a_role_a_critical_function_holds_is_rated_critical_and_queued`, `test_criticality_moves_one_step_and_stale_or_undeclared_access_gives_none` |
+| req-aydlette-vdr-pain-15 | A judged tier stands | Implemented | T88: The same flaw and role, after a declaration names who judged the role low criticality. Then: Rated as low criticality. Not queued. | `test_t88_a_judged_tier_stands_and_is_not_queued` |
+| req-aydlette-vdr-pain-16 | A holder inherits | Implemented | T89: A flaw on a build job declared low criticality, whose criticality no one has judged. The job holds access to a role declared critical. Then: Queued. Rated as critical, and the rating names the role. | `test_t89_a_build_job_holding_a_critical_role_is_rated_critical` |
+| req-aydlette-vdr-pain-17 | Inheritance on the grid | Implemented | REQ-PAI-8: Through the Search, a role a critical function holds is rated critical and queued; one whose criticality was judged keeps its tier. | `test_criticality_follows_access_through_the_search` |
 
 ### The Clock
 ----
@@ -453,7 +462,7 @@ RID: `req-aydlette-vdr-governance`
 
 Status: `In Development`
 
-A profile (`aydlette_vdr__profile`) holds every governed choice: θ and its rationale, the combining function, the needs map, the tables, the severity fallback, the SSVC overlay and the freshness window. It is validated on every read; a missing or invalid profile fails the Search. Every output carries the profile's id, version, sha256 and deviations. Signed conformance results per profile version (REQ-GOV-2) are not built.
+A profile (`aydlette_vdr__profile`) holds every governed choice: θ and its rationale, the combining table, the scale mapping, the severity fallback, the SSVC overlay and the freshness window. It is validated on every read; a missing or invalid profile fails the Search. Every output carries the profile's id, version, sha256 and deviations. Signed conformance results per profile version (REQ-GOV-2) are not built.
 
 #### From the paper
 
@@ -581,7 +590,7 @@ RID: `req-aydlette-vdr-coverage`
 
 Status: `Implemented`
 
-Without a prerequisite the method takes the worst case, fails a gate or queues a decision. Coverage lists, per prerequisite, what it applies to, how much has it, the items missing it and the consequence: declarations, observers, flows, finding factors decided on evidence, advisory feeds (CVSS, KEV, EPSS, SSVC) for CVE-like IDs, and vectors and check records for checks. The inventory is every node an observer saw, a declaration names or an open finding is carried by, so the Search needs no platform knowledge.
+Without a prerequisite the method takes the worst case, fails a gate or queues a decision. Coverage lists, per prerequisite, what it applies to, how much has it, the items missing it and the consequence: declarations, observers, flows, finding factors decided on evidence, advisory feeds (CVSS base score, KEV, EPSS, SSVC) for CVE-like IDs, and severity bands and check records for checks. The inventory is every node an observer saw, a declaration names or an open finding is carried by, so the Search needs no platform knowledge.
 
 #### Implementation
 
@@ -597,7 +606,7 @@ Without a prerequisite the method takes the worst case, fails a gate or queues a
 | req-aydlette-vdr-coverage-4 | Public-backed needs a public flow | Implemented |  | `test_public_backed_needs_a_declared_flow_from_a_public_component` |
 | req-aydlette-vdr-coverage-5 | Observed flows are checked | Implemented |  | `test_observed_flows_are_checked_against_declared_flows` |
 | req-aydlette-vdr-coverage-6 | Fail-safe factors are counted | Implemented |  | `test_fail_safe_factors_are_counted_per_row` |
-| req-aydlette-vdr-coverage-7 | Advisory feeds apply to advisories only | Implemented |  | `test_advisory_feeds_apply_only_to_advisories_and_checks_need_a_vector`, `test_advisory_ids` |
+| req-aydlette-vdr-coverage-7 | Advisory feeds apply to advisories only | Implemented |  | `test_advisory_feeds_apply_only_to_advisories_and_checks_need_a_band`, `test_advisory_ids` |
 | req-aydlette-vdr-coverage-8 | No advisories is not applicable | Implemented |  | `test_no_advisories_is_not_applicable_rather_than_failing` |
 | req-aydlette-vdr-coverage-9 | Gaps are listed worst first | Implemented |  | `test_summary_lists_gaps_worst_first` |
 
@@ -622,7 +631,7 @@ The scanner grid fixture (`tests/scanner_grid.py`) does the same with findings s
 | req-aydlette-vdr-grid-1 | Enrichment fills bare advisory records | Implemented | CVSS from the record's ADP or CNA container, KEV, EPSS and SSVC land on the bare vulnerability nodes; a fresh catalog's "not listed" is recorded; a GHSA gets no KEV answer. vuln_mosaic reports every node patched and none failed. | `test_enrichment_fills_the_bare_advisory_records` |
 | req-aydlette-vdr-grid-2 | Each factor is decided by the feed that holds it | Implemented | KEV decides LEV first; EPSS is compared with θ; the record's vector is used and named. | `test_each_factor_is_decided_by_the_feed_that_holds_it` |
 | req-aydlette-vdr-grid-3 | What no feed holds takes the worst case | Implemented | No EPSS score, no record and no carrier each take their fail-safe on the grid. | `test_what_no_feed_holds_takes_the_worst_case` |
-| req-aydlette-vdr-grid-4 | The overlay reads Vulnrichment | Implemented | With the SSVC overlay on, technical impact comes from the record's SSVC; KEV still decides first. | `test_the_overlay_reads_vulnrichment_and_is_named` |
+| req-aydlette-vdr-grid-4 | The overlay reads Vulnrichment | Implemented | With the SSVC overlay on, the record's SSVC is read for LEV and never changes the severity band; KEV still decides first. | `test_the_overlay_reads_vulnrichment_and_is_named` |
 | req-aydlette-vdr-grid-5 | Reconciliation on the grid | Implemented | Declared components reconcile with their observations; an undeclared carrier is not a reconciled component. | `test_reconciliation_on_the_grid` |
 | req-aydlette-vdr-grid-6 | Coverage counts what the feeds hold | Implemented | The advisory and check rows count the enriched records, and missing items are named. | `test_coverage_counts_what_the_feeds_hold` |
 | req-aydlette-vdr-grid-7 | The bridge backs only reconciled unreachability | Implemented | The evaluations import into fedramp_20x_vdr against the exposures its reach implies; `backed_factors` reads internet_reachable = false only where reconciliation backs it, and never backs LEV or PAIN. A finding that names no vulnerability has no exposure and no evaluation. | `test_the_bridge_backs_only_reconciled_unreachability` |
@@ -640,11 +649,11 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 
 | Appendix B tests | Count |
 | --- | ---: |
-| Implemented | 55 |
+| Implemented | 61 |
 | In Development | 2 |
 | Proposed | 3 |
 | Backlog | 23 |
-| Total | 83 |
+| Total | 89 |
 
 | Test | Acceptance criteria |
 | --- | --- |
@@ -731,6 +740,12 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 | T81 | req-aydlette-vdr-lev-23 (Implemented) |
 | T82 | req-aydlette-vdr-lev-24 (Implemented) |
 | T83 | req-aydlette-vdr-lev-25 (Implemented) |
+| T84 | req-aydlette-vdr-pain-11 (Implemented) |
+| T85 | req-aydlette-vdr-pain-12 (Implemented) |
+| T86 | req-aydlette-vdr-pain-13 (Implemented) |
+| T87 | req-aydlette-vdr-pain-14 (Implemented) |
+| T88 | req-aydlette-vdr-pain-15 (Implemented) |
+| T89 | req-aydlette-vdr-pain-16 (Implemented) |
 
 | Requirement | RID |
 | --- | --- |
@@ -773,6 +788,7 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 | REQ-PAI-5 | req-aydlette-vdr-reconcile |
 | REQ-PAI-6 | req-aydlette-vdr-pain |
 | REQ-PAI-7 | req-aydlette-vdr-pain |
+| REQ-PAI-8 | req-aydlette-vdr-pain |
 | REQ-TPR-1 | req-aydlette-vdr-third-party |
 | REQ-TPR-2 | req-aydlette-vdr-third-party |
 | REQ-TPR-3 | req-aydlette-vdr-third-party |

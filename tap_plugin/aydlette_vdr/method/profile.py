@@ -17,46 +17,47 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-NEED_LEVELS: tuple[str, ...] = ("low", "medium", "high")
-TECHNICAL_IMPACTS: tuple[str, ...] = ("partial", "total")
-EFFECTS: tuple[str, ...] = ("minimal", "narrow", "disruptive", "debilitating")
-SCOPES: tuple[str, ...] = ("single", "multi")
+BANDS: tuple[str, ...] = ("low", "medium", "high", "critical")
+TIERS: tuple[str, ...] = ("low", "moderate", "high", "critical")
+SCOPES: tuple[str, ...] = ("none", "one", "many")
 DATA_FLAGS: tuple[str, ...] = ("public", "internal", "pii", "cui")
-COMBINING: tuple[str, ...] = ("decision_table",)
-#: The severity fallback sets technical impact only (REQ-PAI-7). A fallback straight to the scale is not offered: it would
-#: skip the classification, and with it the fail-safe for unresolved findings (REQ-PAI-6).
-FALLBACK_MODES: tuple[str, ...] = ("technical_impact",)
+COMBINING: tuple[str, ...] = ("table",)
+#: The severity fallback sets the band only (REQ-PAI-7). A fallback straight to the scale is not offered: it would skip
+#: the criticality tier, and with it the fail-safe for unresolved findings (REQ-PAI-6).
+FALLBACK_MODES: tuple[str, ...] = ("band",)
+#: The method's own lowest level: a fully mitigated finding, or a component that serves no agency. The rules' scale
+#: starts above it.
+LOWEST = "N0"
 
-#: The fail-safe classification (REQ-PAI-6): PII, CUI, Mission Critical and multi-agency.
-FAIL_SAFE_CLASSIFICATION: dict[str, Any] = {"data": ("pii", "cui"), "mission_critical": True, "agency_scope": "multi"}
+#: The fail-safe classification (REQ-PAI-6): PII, CUI, critical and many agencies.
+FAIL_SAFE_CLASSIFICATION: dict[str, Any] = {"data": ("pii", "cui"), "criticality": "critical", "agency_scope": "many"}
+
+
+def _band_shift() -> dict[str, dict[str, str]]:
+    """The default combining table: the band moves down one step for each tier below critical, never below low."""
+    top = len(TIERS) - 1
+    return {tier: {band: BANDS[max(0, b - (top - t))] for b, band in enumerate(BANDS)} for t, tier in enumerate(TIERS)}
+
 
 #: The global defaults (the paper's Impact section). A profile that changes any of them publishes the change.
 GLOBAL_DEFAULTS: dict[str, Any] = {
-    "needs": {
-        "public": {"c": "low", "i": "low", "a": "low"},
-        "internal": {"c": "medium", "i": "medium", "a": "medium"},
-        "pii": {"c": "high", "i": "medium", "a": "medium"},
-        "cui": {"c": "high", "i": "medium", "a": "medium"},
-        "mission_critical": {"i": "high", "a": "high"},
-    },
-    "effect_table": {
-        "low": {"partial": "minimal", "total": "narrow"},
-        "medium": {"partial": "narrow", "total": "disruptive"},
-        "high": {"partial": "disruptive", "total": "debilitating"},
-    },
+    "initial": _band_shift(),
     "scale": {
-        "minimal": {"single": "N1", "multi": "N1"},
-        "narrow": {"single": "N2", "multi": "N2"},
-        "disruptive": {"single": "N3", "multi": "N4"},
-        "debilitating": {"single": "N4", "multi": "N5"},
+        "low": {"none": "N0", "one": "N1", "many": "N1"},
+        "medium": {"none": "N0", "one": "N2", "many": "N2"},
+        "high": {"none": "N0", "one": "N3", "many": "N4"},
+        "critical": {"none": "N0", "one": "N4", "many": "N5"},
     },
-    "combining": "decision_table",
+    "combining": "table",
     "severity_fallback": {
-        "mode": "technical_impact",
-        "map": {"critical": "total", "high": "partial", "medium": "partial", "low": "partial", "info": "partial"},
+        "mode": "band",
+        "map": {
+            "critical": "critical", "high": "high", "medium": "medium", "low": "low", "info": "low",
+            "informational": "low",
+        },
     },
     "ssvc_overlay": {"automatable_floor": False, "poc_check": False},
-}
+}  # fmt: skip
 
 
 class ProfileError(ValueError):
@@ -76,16 +77,11 @@ def digest(profile: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _need(value: Any, where: str) -> None:
-    if value not in NEED_LEVELS:
-        raise ProfileError(f"{where} must be one of {', '.join(NEED_LEVELS)}, not {value!r}")
-
-
 def validate(profile: dict[str, Any] | None, rules_levels: Iterable[str]) -> dict[str, Any]:
     """Return the merged profile, or raise `ProfileError` naming the first thing wrong with it.
 
-    `rules_levels` is the impact scale the pinned rules publish, lowest first (for example N1 to N5); the lowest level a
-    fully mitigated finding takes (N0) is the method's and needs no mapping.
+    `rules_levels` is the impact scale the pinned rules publish, lowest first (for example N1 to N5). The method's own
+    lowest level (N0, for a fully mitigated finding or a component serving no agency) may appear in the mapping too.
     """
     if not profile:
         raise ProfileError("no governed profile: the method does not run without one (REQ-GOV-1, T18)")
@@ -100,32 +96,21 @@ def validate(profile: dict[str, Any] | None, rules_levels: Iterable[str]) -> dic
     if not isinstance(p.get("theta_rationale"), str) or not p["theta_rationale"].strip():
         raise ProfileError("theta must be published with its rationale (REQ-LEV-2)")
 
-    needs = p["needs"]
-    for flag in (*DATA_FLAGS, "mission_critical"):
-        entry = needs.get(flag)
-        if not isinstance(entry, dict):
-            raise ProfileError(f"needs.{flag} is missing")
-        props = ("c", "i", "a") if flag != "mission_critical" else tuple(entry)
-        for prop in props:
-            if prop not in ("c", "i", "a"):
-                raise ProfileError(f"needs.{flag} names {prop!r}, not one of c, i, a")
-            _need(entry.get(prop), f"needs.{flag}.{prop}")
-
     if p["combining"] not in COMBINING:
         raise ProfileError(f"combining must be one of {', '.join(COMBINING)}")
-    for need in NEED_LEVELS:
-        for ti in TECHNICAL_IMPACTS:
-            if p["effect_table"].get(need, {}).get(ti) not in EFFECTS:
-                raise ProfileError(f"effect_table.{need}.{ti} must be one of {', '.join(EFFECTS)}")
+    for tier in TIERS:
+        for band in BANDS:
+            if p["initial"].get(tier, {}).get(band) not in BANDS:
+                raise ProfileError(f"initial.{tier}.{band} must be one of {', '.join(BANDS)}")
 
     levels = list(rules_levels)
     mapped: set[str] = set()
-    for effect in EFFECTS:
+    for band in BANDS:
         for scope in SCOPES:
-            level = p["scale"].get(effect, {}).get(scope)
-            if level not in levels:
+            level = p["scale"].get(band, {}).get(scope)
+            if level != LOWEST and level not in levels:
                 raise ProfileError(
-                    f"scale.{effect}.{scope} is {level!r}, not a level of the pinned rules ({', '.join(levels)})"
+                    f"scale.{band}.{scope} is {level!r}, not {LOWEST} or a level of the pinned rules ({', '.join(levels)})"
                 )
             mapped.add(level)
     unmapped = [lv for lv in levels if lv not in mapped]
@@ -135,12 +120,11 @@ def validate(profile: dict[str, Any] | None, rules_levels: Iterable[str]) -> dic
     fb = p["severity_fallback"]
     if fb.get("mode") not in FALLBACK_MODES:
         raise ProfileError(f"severity_fallback.mode must be one of {', '.join(FALLBACK_MODES)}")
-    allowed = TECHNICAL_IMPACTS
     if not isinstance(fb.get("map"), dict) or not fb["map"]:
         raise ProfileError("severity_fallback.map must name at least one scanner severity")
     for sev, value in fb["map"].items():
-        if value not in allowed:
-            raise ProfileError(f"severity_fallback.map.{sev} must be one of {', '.join(allowed)}")
+        if value not in BANDS:
+            raise ProfileError(f"severity_fallback.map.{sev} must be one of {', '.join(BANDS)}")
 
     overlay = p["ssvc_overlay"]
     if bool(overlay.get("automatable_floor")) != bool(overlay.get("poc_check")):
