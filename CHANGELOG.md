@@ -22,7 +22,7 @@
 - A new observation kind, `access`, says which identity or service holds access to a component.
 - The chain counts a LEV finding on every node that carries it, declared or not, so an undeclared holder or sender
   with a LEV finding meets the precondition.
-- The spec quotes the paper as published at samaydlette.com `74db8b7`.
+- The spec quotes the paper as published at samaydlette.com `7685c9a`.
 - Requires TAP 0.7.0: the run configuration's CARES dimension key is `tap.cares`, and the collector takes the run
   context (`run(self, ctx)`) and declares no scopes.
 - The `vdr_evaluations` collector withdraws a backing that no longer holds. An evaluation written without reconciliation

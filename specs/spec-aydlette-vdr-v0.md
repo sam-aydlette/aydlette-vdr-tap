@@ -18,7 +18,7 @@ FedRAMP's VDR rules turn on three answers per finding: is it reachable from the 
 The method is the paper's; this plugin is one implementation of it. The pure core (`method/`) has no TAP or Django import, so the Appendix B conformance tests run on it directly and a provider can run it outside TAP.
 
 **Provenance markers.**
-- *Documented:* Appendix A (requirements) and Appendix B (conformance tests) of the paper, as proposed in samaydlette.com PR #688 at commit `0d1cf5e` (2026-12-12), not yet merged; this line moves to the merge commit when it merges. Requirement text below is quoted from it.
+- *Documented:* Appendix A (requirements) and Appendix B (conformance tests) of the paper, as published at samaydlette.com commit `7685c9a` (2026-12-12). Requirement text below is quoted from it.
 - *Observed:* the r20x TAP session running samaydlette.com's aws_core sweep (2026-11-18 and 2026-11-19).
 - *Designed:* the plugin's own features (Searches, the fedramp_20x_vdr bridge, coverage).
 
