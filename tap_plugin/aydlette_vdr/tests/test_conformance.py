@@ -518,3 +518,47 @@ def test_profile_digest_is_stable():
 def test_prediction_feed_is_recorded_or_not_recorded():
     e = ev(F(prediction=0.2, prediction_date=date(2026, 11, 18)), [D()])
     assert e.prediction["feed_date"] == "2026-11-18" and e.prediction["model"] == "not recorded"
+
+
+@pytest.mark.spec("req-aydlette-vdr-dispositions-11")
+@pytest.mark.parametrize("kind", ["lev_override", "risk_accepted", "false_positive", "fully_mitigated", "mitigated"])
+@pytest.mark.parametrize("missing", ["reason", "decided_by", "decided_on"])
+def test_a_disposition_missing_who_when_or_why_is_not_in_force(kind, missing):
+    extra = {"control_id": "ctl-1", "pain_after": "N1"} if "mitigated" in kind else {}
+    d = disp(kind, **extra)
+    d = Disposition(d.disposition_id, d.kind, **{**{f: getattr(d, f) for f in (
+        "reason", "decided_by", "decided_on", "review_by", "control_id", "pain_after")}, missing: None})  # fmt: skip
+    e = ev(F(), [D()], [d])
+    assert not e.dispositions[0]["in_force"] and e.dispositions[0][missing] == "not recorded"
+    assert [q["kind"] for q in e.queue] == ["disposition-incomplete"] and missing in e.queue[0]["why"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-dispositions-11")
+def test_an_override_with_only_review_by_leaves_the_finding_lev():
+    # The reviewer's case: N4 (8.8, critical, many agencies), public-edge, prediction 0.9. LEV 96 h.
+    f = F(cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", cvss_score=8.8, prediction=0.9)
+    bare = Disposition("d", "lev_override", review_by=TODAY + timedelta(days=365))
+    e = ev(f, [D(criticality="critical", agency_scope="many")], [bare])
+    assert e.lev and e.pain == "N4" and e.due_at - e.clock_start == timedelta(hours=96)
+    full = ev(f, [D(criticality="critical", agency_scope="many")], [disp("lev_override")])
+    assert not full.lev and full.due_at - full.clock_start == timedelta(
+        hours=1536
+    )  # the same override, recorded in full (REQ-LEV-4)
+
+
+@pytest.mark.spec("req-aydlette-vdr-dispositions-12")
+def test_a_decision_dated_after_today_is_not_in_force():
+    future = disp("mitigated", control_id="ctl-1", pain_after="N1", decided_on=TODAY + timedelta(days=1))
+    e = ev(F(), [D()], [future])
+    assert not e.dispositions[0]["in_force"] and e.queue[0]["kind"] == "disposition-incomplete"
+    assert e.pain == "N5" and e.clock_start == NOW - timedelta(days=1)
+
+
+@pytest.mark.spec("req-aydlette-vdr-governance-5")
+def test_a_change_to_the_defaults_changes_the_digest(monkeypatch):
+    document = {**BASE, "profile_id": "p"}
+    document_only, before = prof.digest(document), prof.digest(prof.merged(document))
+    raised = {**prof.GLOBAL_DEFAULTS["scale"], "low": {"none": "N0", "one": "N2", "many": "N2"}}
+    monkeypatch.setitem(prof.GLOBAL_DEFAULTS, "scale", raised)
+    assert prof.digest(document) == document_only  # the document alone cannot see the change
+    assert prof.digest(prof.merged(document)) != before

@@ -255,10 +255,24 @@ def classification(decl: Declaration | None) -> tuple[str, str, str]:
 
 
 # -------------------------------------------------------------------------------------------------------- dispositions
+INCOMPLETE = "incomplete: "
+
+
 def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bool, str]:
-    """Whether a disposition is in force, and why not when it is not (REQ-DSP-1, -2, -5, REQ-MIT-1, REQ-VD-2)."""
+    """Whether a disposition is in force, and why not when it is not (REQ-DSP-1, -2, -5, REQ-LEV-4, REQ-MIT-1, REQ-VD-2).
+
+    Every kind needs the reason, who decided and when (REQ-DSP-1; REQ-LEV-4 for an override). A record missing any of
+    them is published with "not recorded" but is not in force, and a decision dated after today has not been made yet.
+    A reason that starts with `INCOMPLETE` names what is missing.
+    """
     if d.kind not in KINDS:
         return False, f"unknown kind {d.kind!r}"
+    missing = [name for name, value in (("reason", d.reason), ("decided_by", d.decided_by), ("decided_on", d.decided_on))
+               if not value]  # fmt: skip
+    if missing:
+        return False, f"{INCOMPLETE}no {', no '.join(missing)} (REQ-DSP-1)"
+    if d.decided_on is not None and d.decided_on > today:
+        return False, f"{INCOMPLETE}decided_on {d.decided_on.isoformat()} is after today"
     if d.review_by is None:
         return False, "no review_by"
     if d.review_by < today:
@@ -579,6 +593,16 @@ def evaluate(
         })  # fmt: skip
         if ok:
             in_force.setdefault(d.kind, d)
+        elif why.startswith(INCOMPLETE):
+            queue.append(
+                {
+                    "kind": "disposition-incomplete",
+                    "subject": d.disposition_id,
+                    "opened_at": opened,
+                    "why": why.removeprefix(INCOMPLETE),
+                    "options": "record the reason, who decided and the date of the decision, or remove the disposition",
+                }
+            )
         else:
             queue.append(
                 {

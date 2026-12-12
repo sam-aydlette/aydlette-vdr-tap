@@ -14,7 +14,7 @@ profile and writes nothing back.
 | `aydlette_vdr__observation` | One observer's latest answer for a component: is there a path from the internet (`internet-path`), or a flow from another component (`flow`); inside-out, outside-in or telemetry; when; on what evidence | the component (`OBSERVES_COMPONENT`) and, for a flow, its sender (`OBSERVES_SENDER`); both wildcards |
 | `aydlette_vdr__declared_flow` | A flow the owner declared and the data flags it carries, or why it is metadata only (REQ-PAI-5) | its two components (`FLOW_SOURCE`, `FLOW_TARGET`) |
 | `aydlette_vdr__finding_facts` | Scanner severity and access data, SSVC values and their source, fix state, deployed version, first evaluation | one finding (`DESCRIBES_FINDING`) |
-| `aydlette_vdr__disposition` | False positive, fully or partially mitigated (names a control), narrowing, deflection (tested), LEV override, vendor dependency, risk accepted, operational requirement; decided_by, decided_on, review_by | the findings it covers (`DISPOSES_FINDING`) |
+| `aydlette_vdr__disposition` | False positive, fully or partially mitigated (names a control), narrowing, deflection (tested), LEV override, vendor dependency, risk accepted, operational requirement; reason, decided_by, decided_on (all three needed before it is in force), review_by | the findings it covers (`DISPOSES_FINDING`) |
 | `aydlette_vdr__check_record` | A governed record for a configuration check: its precondition (network, credential or account) and, for a check with no vector, a CVSS vector; decided by a named person and reviewed by a date | the check's vulnerability record, by `vuln_id` |
 | `aydlette_vdr__profile` | The governed choices: θ and its rationale, the combining table, the scale mapping, the severity fallback, the SSVC overlay | — |
 
@@ -40,7 +40,7 @@ Flows: an undeclared observed flow from a public component into an internal one 
 other undeclared flows are queued, and the receiver inherits the sender's data flags until someone decides (T47). A
 declared flow that carries a flag the receiver lacks, or states neither its contents nor a metadata reason, fails G5.
 Observers must have looked within `observer_freshness_hours` (at most 24): inside-out for every component, outside-in
-too for public-edge ones, or G7 fails.
+too for public-edge ones, or G7 fails. An observation dated after the evaluation instant is not fresh.
 
 ## The environmental vector
 
@@ -67,11 +67,13 @@ names its precondition: what an attacker must already have before the setting he
 
 | Precondition | LEV when |
 |---|---|
-| `network` | the component is IRV (the floor, which no override clears), or a sender into it has an open LEV finding |
+| `network` | the component is IRV (the floor, which no override clears), a sender into it has an open LEV finding, or the senders are unknown |
 | `credential` | a holder of access to the component has an open LEV finding, or the holders are unknown |
 | `account` | any identity the observers name has an open LEV finding, or none is named |
 
-Holders and identities come from `access` observations, and senders from declared and observed flows. A check with no
+Holders and identities come from `access` observations, and senders from declared and observed flows. A component
+with no declared flow and no fresh flow observation has unknown senders; a flow observation with no sender and no path
+says the observer looked and found none. A check with no
 record in force is LEV. Findings that wait on each other's LEV are settled by iteration from every finding LEV, so a
 cycle stays LEV. Each row's `check` block publishes the record it read, what it checked and the finding that met the
 precondition.

@@ -89,7 +89,7 @@ def load_profile(profile_id: str, *, db_alias: str) -> tuple[dict[str, Any], dic
     block = {
         "profile_id": row.profile_id,
         "version": row.version,
-        "sha256": prof.digest(document),
+        "sha256": prof.digest(merged),
         "combining": merged["combining"],
         "theta": merged["theta"],
         "theta_rationale": merged["theta_rationale"],

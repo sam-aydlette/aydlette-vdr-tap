@@ -73,7 +73,8 @@ def merged(profile: dict[str, Any]) -> dict[str, Any]:
 
 
 def digest(profile: dict[str, Any]) -> str:
-    """sha256 of the profile's canonical JSON, recorded in every output beside its version (REQ-GOV-1)."""
+    """sha256 of the profile's canonical JSON, recorded in every output beside its version (REQ-GOV-1). Pass the merged
+    profile: the defaults it leaves out decide ratings too, so a change to them must change the digest."""
     return hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 

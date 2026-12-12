@@ -23,6 +23,15 @@
 - The chain counts a LEV finding on every node that carries it, declared or not, so an undeclared holder or sender
   with a LEV finding meets the precondition.
 - The spec quotes the paper as published at samaydlette.com `7685c9a`.
+- An observation dated after the evaluation instant is not fresh, so it neither covers a component nor backs its
+  perimeter, and an evaluation of a past instant ignores evidence gathered later.
+- A component with no declared flow and no fresh flow observation has unknown senders, so a configuration finding whose
+  check record says network is LEV (REQ-LEV-11). A flow observation with no sender and no path says none were found.
+- A disposition is in force only with its reason, decided_by and decided_on (REQ-DSP-1, REQ-LEV-4), and a decided_on
+  after today is not in force yet. Such a disposition is published with "not recorded" fields and queued as
+  `disposition-incomplete`. Existing dispositions missing any of these stop applying.
+- The profile's published sha256 is taken over the profile merged with the global defaults, so every digest changes
+  once, and a change to a default now changes it.
 - Requires TAP 0.7.0: the run configuration's CARES dimension key is `tap.cares`, and the collector takes the run
   context (`run(self, ctx)`) and declares no scopes.
 - The `vdr_evaluations` collector withdraws a backing that no longer holds. An evaluation written without reconciliation

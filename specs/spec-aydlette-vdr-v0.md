@@ -186,6 +186,7 @@ Reconciliation compares each declared component with the observations: whether a
 | req-aydlette-vdr-reconcile-14 | Public-backed with a direct path is undeclared exposure | Implemented | REQ-IRV-4: A public-backed component an observer reaches directly is undeclared exposure (a backed component has no direct path). | `test_public_backed_with_a_direct_path_is_undeclared_exposure` |
 | req-aydlette-vdr-reconcile-15 | Public-backed with no public flow is over-declared | Implemented | REQ-IRV-4: A public-backed component with no path and no declared flow from a public component is over-declared. | `test_public_backed_without_a_public_flow_is_over_declared` |
 | req-aydlette-vdr-reconcile-16 | A suggestion never replaces a declaration | Implemented | REQ-IRV-1: The intent the observations suggest is published beside the declaration and never used as one. | `test_suggested_intent_never_replaces_the_declaration`, `test_suggests_public_backed_for_a_component_fed_by_a_reachable_one` |
+| req-aydlette-vdr-reconcile-17 | An observation dated after the evaluation is not fresh | Implemented | REQ-IRV-3: An observation is fresh only when it was made within the window before the evaluation instant. One dated after it is published with `fresh` false: it neither covers the component (G7) nor backs its perimeter, and an evaluation of a past instant ignores evidence gathered later. | `test_an_observation_dated_after_now_is_not_fresh`, `test_an_evaluation_in_the_past_ignores_later_evidence` |
 
 ### Internet Reachability
 ----
@@ -278,6 +279,7 @@ A configuration finding, one with no advisory, is decided by the paper's "When t
 | req-aydlette-vdr-lev-24 | A precondition cycle is LEV | Implemented | T82: Two configuration findings, each on a component that holds access to the other's, are both LEV. | `test_t82_two_settings_that_wait_on_each_other_are_both_lev` (grid) |
 | req-aydlette-vdr-lev-25 | Observed exploitation of a setting is LEV | Implemented | T83: A configuration finding under a credential record, with threat intelligence reporting the setting exploited, is LEV. | `test_t83_observed_exploitation_of_a_setting_is_lev` |
 | req-aydlette-vdr-lev-26 | Each setting publishes its record and its chain | Implemented | REQ-LEV-12: Each configuration finding publishes the check record and version it read and, where a precondition decided it, the findings it checked and the one that met it. | `test_a_setting_publishes_the_finding_that_met_its_precondition`, `test_t76_a_lev_holder_makes_a_credential_setting_lev_and_the_row_names_it` (grid) |
+| req-aydlette-vdr-lev-27 | Senders nobody can name are unresolved | Implemented | REQ-LEV-11: A component's senders are resolved from the flows declared into it and its fresh flow observations; an observation with no sender and no path says the observer looked and found none. A component with neither has unresolved senders, so a configuration finding whose record says network is LEV. | `test_senders_nobody_can_name_are_unresolved` |
 
 ### The Environmental Vector
 ----
@@ -421,6 +423,8 @@ A disposition records what a person decided about a finding: false positive, ful
 | req-aydlette-vdr-dispositions-8 | A failed re-test voids its mitigations | Backlog | T25: An outside-in re-test showing the control no longer blocks the payload voids the mitigation. | REQ-MIT-2. |
 | req-aydlette-vdr-dispositions-9 | A setting-dependent VEX is a mitigation | Proposed | T71: A VEX justification that depends on a provider-controlled setting is recorded as a mitigation naming that control. | A person records it; REQ-MIT-1 then holds. |
 | req-aydlette-vdr-dispositions-10 | Fix state is retained | In Development | REQ-VD-1: Scanner fix state and fixed versions are kept on each finding. | `finding_facts.fix_state` holds the state; fixed versions are not modeled. |
+| req-aydlette-vdr-dispositions-11 | A disposition names why, who and when | Implemented | REQ-DSP-1, REQ-LEV-4: A disposition of any kind without its reason, decided_by or decided_on is published with the missing fields as not recorded, is not in force, and is queued as incomplete. | `test_a_disposition_missing_who_when_or_why_is_not_in_force`, `test_an_override_with_only_review_by_leaves_the_finding_lev` |
+| req-aydlette-vdr-dispositions-12 | A decision dated after today is not in force | Implemented | REQ-DSP-1: A disposition whose decided_on is after the evaluation date has not been made yet: it is not in force, does not move the clock, and is queued as incomplete. | `test_a_decision_dated_after_today_is_not_in_force` |
 
 ### Gates
 ----
@@ -481,6 +485,7 @@ A profile (`aydlette_vdr__profile`) holds every governed choice: θ and its rati
 | req-aydlette-vdr-governance-2 | Half an overlay fails | Implemented | T68: A profile that enables the Automatable floor without the proof-of-concept check is refused. | `test_t68_half_an_overlay_fails_the_build` |
 | req-aydlette-vdr-governance-3 | The profile digest is stable | Implemented | REQ-GOV-1: The same profile always yields the same digest, which every output records. | `test_profile_digest_is_stable` |
 | req-aydlette-vdr-governance-4 | Signed conformance results | Backlog | T67: An output names its profile version and carries the signed results of that version's conformance tests; a consumer flags a failed test. | REQ-GOV-2. |
+| req-aydlette-vdr-governance-5 | The digest covers the defaults that ran | Implemented | REQ-GOV-1: The published sha256 is taken over the profile merged with the global defaults, so a change to a default changes the digest even when the profile document does not change. | `test_a_change_to_the_defaults_changes_the_digest` |
 
 ### Publication And The Queue
 ----

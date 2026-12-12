@@ -7,7 +7,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tap_plugin.aydlette_vdr.method.evaluate import Declaration
-from tap_plugin.aydlette_vdr.method.reconcile import Flow, Observation, reconcile
+from tap_plugin.aydlette_vdr.method.reconcile import (
+    NETWORK,
+    Flow,
+    Observation,
+    access,
+    perimeter_backed,
+    reconcile,
+    upstream,
+)
 
 NOW = datetime(2026, 11, 18, 12, tzinfo=UTC)
 
@@ -209,3 +217,34 @@ def test_criticality_moves_one_step_and_stale_or_undeclared_access_gives_none():
     assert run(decls, obs)["bucket"].inherited_tier is None
     assert run([tiered("role", "low")], [holds("ghost", "role")])["role"].inherited_tier is None
     assert run([tiered("fn", "critical"), tiered("role", "low")], [holds("fn", "role", age_h=48)])["role"].queue == []
+
+
+@pytest.mark.spec("req-aydlette-vdr-reconcile-17")
+def test_an_observation_dated_after_now_is_not_fresh():
+    future = path("db", False, age_h=-2)  # stamped two hours after the evaluation instant
+    st = run([D("db", "internal")], [future])["db"]
+    assert st.observed_path is None and st.g7 and not perimeter_backed(st)
+    assert st.evidence[0]["fresh"] is False
+    assert perimeter_backed(run([D("db", "internal")], [path("db", False)])["db"])  # the same answer, dated in the past
+
+
+@pytest.mark.spec("req-aydlette-vdr-reconcile-17")
+def test_an_evaluation_in_the_past_ignores_later_evidence():
+    later = Observation("inside-out:db", "inside-out", "internet-path", "db", False, NOW + timedelta(days=30))
+    assert not perimeter_backed(run([D("db", "internal")], [later])["db"])
+    held = Observation("o:a", "inside-out", "access", "db", True, NOW + timedelta(days=30), source="fn")
+    assert access([held], [], now=NOW).identities is None
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-27")
+def test_senders_nobody_can_name_are_unresolved():
+    def senders(obs=(), flows=()):
+        return upstream(access(list(obs), list(flows), now=NOW), NETWORK, ("db",))
+
+    assert senders() is None  # no declared flow and no flow observation
+    assert senders([flow_seen("fn", "db")]) == ("fn",)
+    assert senders(flows=[Flow("f1", "fn", "db", carries=("internal",))]) == ("fn",)
+    looked = Observation("telemetry:db", "telemetry", "flow", "db", False, NOW - timedelta(hours=1))
+    assert senders([looked]) == ()  # the observer looked and found no sender
+    stale = Observation("telemetry:db", "telemetry", "flow", "db", False, NOW - timedelta(hours=48))
+    assert senders([stale]) is None

@@ -24,7 +24,8 @@ classified as if it carried the source's data flags until someone decides (T47).
 
 Observer coverage (REQ-IRV-3): every declared component needs a fresh inside-out observation, and every public-edge one a
 fresh outside-in observation too, within the freshness window (at most a day). A missing or stale observation is a
-detection failure: G7.
+detection failure: G7. An observation dated after the evaluation instant is not fresh: it says nothing about the
+configuration at that instant, and a future date would otherwise keep it fresh indefinitely.
 
 Unauthenticated ingress (kind ``unauth-ingress``): whether a request can reach a component without authenticating.
 `path_found` false means every ingress the observer sees requires authentication. It is optional evidence: without a
@@ -32,7 +33,10 @@ fresh answer nothing is backed and nothing fails.
 
 Access (kind ``access``): an identity or service (the sender) holds access to a component, or, with `path_found` false
 and no sender, the observer looked and found no holder. `access` resolves the holders, senders and identities a
-configuration finding's precondition is checked against (REQ-LEV-11, `upstream`). Reconciliation reads it for one thing:
+configuration finding's precondition is checked against (REQ-LEV-11, `upstream`). Senders resolve the same way as
+holders: from the declared flows into a component and its fresh flow observations, where a flow observation with
+`path_found` false and no sender says the observer looked and found none. A component with neither has senders nobody
+can name, so a network precondition on it cannot be resolved. Reconciliation reads access observations for one thing:
 criticality follows access both ways (REQ-PAI-8). A component whose criticality no one has judged takes the tier of a
 more critical declared component that holds access to it, or that it holds access to, and is queued until judged. It
 takes the neighbour's own tier, not one the neighbour inherited, so criticality moves one step and does not spread
@@ -136,6 +140,11 @@ def ingress_authenticated(st: ComponentState | None) -> bool:
     )
 
 
+def _fresh(observed_at: datetime | None, now: datetime, window: timedelta) -> bool:
+    """Observed within the window before `now`. A date after `now` is not fresh."""
+    return observed_at is not None and timedelta(0) <= now - observed_at <= window
+
+
 def _public(decl: Declaration | None) -> bool:
     return decl is not None and decl.exposure_intent in ("public-edge", "public-backed")
 
@@ -154,7 +163,7 @@ def reconcile(
     opened = now.isoformat()
 
     def fresh(o: Observation) -> bool:
-        return o.observed_at is not None and now - o.observed_at <= window
+        return _fresh(o.observed_at, now, window)
 
     paths: dict[str, list[Observation]] = {}
     ingress: dict[str, list[Observation]] = {}
@@ -332,7 +341,9 @@ def reconcile(
 @dataclass(frozen=True)
 class Access:
     """Who could hand an attacker a configuration finding's precondition (REQ-LEV-11), from fresh observations and the
-    declared flows. A component missing from `holders` has no fresh access observation: nobody can say who holds it."""
+    declared flows. A component missing from `holders` has no fresh access observation: nobody can say who holds it. A
+    component missing from `senders` has no declared flow into it and no fresh flow observation: nobody can say who
+    sends to it."""
 
     holders: dict[str, tuple[str, ...]]
     senders: dict[str, tuple[str, ...]]
@@ -344,7 +355,7 @@ def access(
 ) -> Access:
     """Holders, senders and identities, in the same freshness window as reconciliation."""
     window = timedelta(hours=min(freshness_hours, MAX_FRESHNESS_HOURS))
-    live = [o for o in observations if o.observed_at is not None and now - o.observed_at <= window]
+    live = [o for o in observations if _fresh(o.observed_at, now, window)]
     holders: dict[str, set[str]] = {}
     for o in live:
         if o.kind == ACCESS:
@@ -355,8 +366,10 @@ def access(
     for f in flows:
         senders.setdefault(f.target, set()).add(f.source)
     for o in live:
-        if o.kind == FLOW and o.path_found and o.source:
-            senders.setdefault(o.target, set()).add(o.source)
+        if o.kind == FLOW:
+            found = senders.setdefault(o.target, set())
+            if o.path_found and o.source:
+                found.add(o.source)
     identities = tuple(sorted({h for hs in holders.values() for h in hs})) if holders else None
     return Access(
         holders={t: tuple(sorted(h)) for t, h in holders.items()},
@@ -367,14 +380,17 @@ def access(
 
 def upstream(acc: Access, precondition: str | None, components: tuple[str, ...]) -> tuple[str, ...] | None:
     """The components a precondition is checked against, for a finding on `components`; None when they cannot be
-    resolved: an unresolved finding, a component no fresh access observation covers, or no access observation at all.
+    resolved: an unresolved finding, a component no fresh access observation covers (credential), no access observation
+    at all (account), or a component with no declared flow and no fresh flow observation (network).
     A finding's own components never count as their own upstream."""
     if not components or precondition is None:
         return None
     found: set[str] = set()
     for cid in components:
         if precondition == NETWORK:
-            found.update(acc.senders.get(cid, ()))
+            if cid not in acc.senders:
+                return None
+            found.update(acc.senders[cid])
         elif precondition == CREDENTIAL:
             if cid not in acc.holders:
                 return None
