@@ -285,7 +285,7 @@ RID: `req-aydlette-vdr-env`
 
 Status: `Implemented`
 
-The method reads one CVSS vector per finding: the newest CVSS version the enricher holds. Before reachability, LEV and impact read it, CVSS Environmental metrics are set where reconciliation backs them, and only there. Nobody chooses a number: the vector comes from the record, and each modified metric comes from evidence. The vector feeds likely exploitability only; impact reads the base score's band (REQ-PAI-7). No separate scoring function is applied.
+The method reads one CVSS vector per finding: the newest CVSS version the enricher holds. Before reachability and LEV read it, CVSS Environmental metrics are set where reconciliation backs them, and only there. Nobody chooses a number: the vector comes from the record, and each modified metric comes from evidence. The vector feeds likely exploitability only; impact reads the base score's band (REQ-PAI-7). No separate scoring function is applied.
 
 - **Modified Attack Vector Adjacent** when the perimeter is backed: declared internal, Figure 6 consistent, a fresh observation found no path from the internet, and G4, G5 and G7 pass (the same evidence that backs `internet_reachable = false` in the bridge).
 - **Modified Privileges Required Low** when authenticated ingress is backed: a fresh `unauth-ingress` observation found no ingress that takes unauthenticated requests, and none found one; Figure 6 is consistent; no undeclared flow was observed into the component; and G4, G5 and G7 pass. The observation speaks only to requests: an adapter answers only for components reached through requests it can see.

@@ -1,22 +1,15 @@
 """What the method reads from a severity vector (CVSS 3.0, 3.1 or 4.0). Pure and Django-free.
 
-Three readings, and nothing else, come from the vector:
+Only the access facts the FRD-LEV floor needs come from the vector: reachable over the network, needs no privileges,
+needs no user interaction (Figure 7). Impact reads the base score's band, not the vector (REQ-PAI-7).
 
-* the access facts the FRD-LEV floor needs: reachable over the network, needs no privileges, needs no user interaction
-  (Figure 7);
-* the properties the flaw touches, so it is weighed only on those (Impact, "each flaw is weighed only on the properties it
-  affects");
-* whether confidentiality and integrity are both High, which makes the technical impact total (REQ-PAI-7).
-
-A vector that is missing, malformed or missing a Base metric is no vector: the caller falls back as REQ-PAI-7 says, and an
-absent reading is never taken as evidence of safety.
+A vector that is missing, malformed or missing a Base metric is no vector, and an absent reading is never taken as
+evidence of safety.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-
-PROPERTIES: tuple[str, str, str] = ("c", "i", "a")
 
 _CIA = "NLH"
 _BASE: dict[str, dict[str, str]] = {
@@ -36,7 +29,6 @@ _BASE: dict[str, dict[str, str]] = {
         "SA": "HLN",
     },  # fmt: skip
 }
-_LEVEL = {"N": "none", "L": "low", "H": "high"}
 
 
 @dataclass(frozen=True)
@@ -45,17 +37,6 @@ class Vector:
     network: bool
     privileges: bool  # True when the attack needs privileges
     user_interaction: bool  # True when the attack needs a user to act
-    impact: tuple[str, str, str]  # none, low or high for C, I, A
-
-    @property
-    def affected(self) -> tuple[str, ...]:
-        """The properties the flaw touches (impact other than none)."""
-        return tuple(p for p, level in zip(PROPERTIES, self.impact, strict=True) if level != "none")
-
-    @property
-    def total(self) -> bool:
-        """REQ-PAI-7: total when confidentiality and integrity are both High."""
-        return self.impact[0] == "high" and self.impact[1] == "high"
 
 
 def parse(vector: str | None) -> Vector | None:
@@ -78,14 +59,11 @@ def parse(vector: str | None) -> Vector | None:
         metrics[key] = value
     if any(metrics.get(key, "") == "" or metrics[key] not in values for key, values in required.items()):
         return None
-    keys = ("C", "I", "A") if version != "4.0" else ("VC", "VI", "VA")
-    impact = tuple(_LEVEL[metrics[k]] for k in keys)
     return Vector(
         version=version,
         network=metrics["AV"] == "N",
         privileges=metrics["PR"] != "N",
         user_interaction=metrics["UI"] != "N",
-        impact=impact,  # type: ignore[arg-type]
     )
 
 
