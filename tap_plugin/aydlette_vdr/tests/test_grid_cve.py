@@ -272,3 +272,11 @@ def test_authenticated_ingress_lowers_privileges_and_the_prediction_decides(grid
     assert (r["irv"], r["lev"], r["lev_basis"]) == (True, False, "prediction 0.02 < theta 0.1")
     rows = {x["component"]: x for x in aydlette_reconcile(None, {"now": g.NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
     assert rows[grid["api"]]["ingress_authenticated"] and not rows[grid["db"]]["ingress_authenticated"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-rules-4")
+def test_the_evaluation_window_comes_from_the_seeded_rule_rows(grid):
+    from tap_plugin.fedramp_20x_vdr.deadlines import evaluation_hours
+
+    window = rows_by_key()["F3"]["evaluation_window"]  # detected 30 days ago, evaluated now: late
+    assert window["hours"] == evaluation_hours("c") and window["late"] is True

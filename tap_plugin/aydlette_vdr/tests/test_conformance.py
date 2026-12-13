@@ -45,7 +45,9 @@ def P(**over):  # noqa: N802
     return prof.validate({**BASE, **over}, LEVELS)
 
 
-def ev(finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=None, chain=None, feed_gaps=()):
+def ev(
+    finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=None, chain=None, feed_gaps=(), window=None
+):
     return evaluate(
         finding or Finding("f", first_detected_at=NOW - timedelta(days=1)),
         list(decls),
@@ -58,6 +60,7 @@ def ev(finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=Non
         check_record=check_record,
         chain=chain,
         feed_gaps=feed_gaps,
+        evaluation_window_hours=window,
     )
 
 
@@ -616,3 +619,13 @@ def test_feed_status_reads_the_newest_date_and_the_kev_catalog():
     assert [g.split(":")[0] for g in gaps] == ["prediction feed missing", "KEV catalog not read"]
     assert block["kev_catalog_versions"] == ["not recorded"]
     assert feed_status([], NOW, 48)[0] == ()  # no advisory needs no feed
+
+
+@pytest.mark.spec("req-aydlette-vdr-rules-4")
+def test_an_evaluation_after_the_window_is_published_late_and_moves_no_deadline():
+    on_time = ev(F(first_detected_at=NOW - timedelta(hours=100)), [D()], window=120)
+    late = ev(F(first_detected_at=NOW - timedelta(hours=130)), [D()], window=120)
+    assert on_time.evaluation_window["late"] is False and late.evaluation_window["late"] is True
+    assert late.clock_start == NOW - timedelta(hours=130)  # the deadline still counts from detection
+    assert ev(Finding("f"), [D()], window=120).evaluation_window["late"] is False
+    assert ev(F(), [D()]).evaluation_window["late"] is None  # no class, no window read

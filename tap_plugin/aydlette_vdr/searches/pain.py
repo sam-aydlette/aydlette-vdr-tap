@@ -27,7 +27,7 @@ from typing import Any
 
 from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
 from tap_plugin.compliance_core.models.compliance_vulnerability import ComplianceVulnerability
-from tap_plugin.fedramp_20x_vdr.deadlines import acceptance_hours, deadline_hours
+from tap_plugin.fedramp_20x_vdr.deadlines import acceptance_hours, deadline_hours, evaluation_hours
 from tap_plugin.fedramp_20x_vdr.levels import LEVELS
 from tap_plugin.fedramp_20x_vdr.models.vdr_timeframe import VdrTimeframe
 from tap_plugin.fedramp_20x_vdr.searches.reach import reach_rows
@@ -321,6 +321,7 @@ def evaluate_rows(
     )
     check_records = _check_records(db_alias=db_alias)
     max_overdue = acceptance_hours(db_alias=db_alias)
+    window = evaluation_hours(p["fedramp_class"], db_alias=db_alias) if deadlines else None
 
     def timeframe(level: str, column: str) -> int | None:
         if level == "N0" or not deadlines:
@@ -396,7 +397,7 @@ def evaluate_rows(
         return m.evaluate(
             item["finding"], item["decls"], disps_of.get(item["fid"], []), profile, now=now, timeframe_hours=timeframe,
             max_overdue_hours=max_overdue, top_level=LEVELS[-1], check_record=item["record"], chain=chain,
-            feed_gaps=feed_gaps,
+            feed_gaps=feed_gaps, evaluation_window_hours=window,
         )  # fmt: skip
 
     def lev_by_component(evals: list[m.Evaluation]) -> dict[str, set[str]]:

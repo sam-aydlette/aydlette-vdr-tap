@@ -85,7 +85,7 @@ precondition.
 * `aydlette-pain` (`fedramp_class` is required; `profile_id` defaults to `aydlette-starter`): one row per open finding,
   including configuration and DAST findings, which need no CVE. Each row gives the component and how the finding was
   resolved to it, IRV, LEV and PAIN with their bases, the values behind the rating (severity band, criticality tier,
-  initial score, agency scope), the dispositions and whether each is in force, the clock (start, due, accept-by, state), gates G1 to G5 and G7,
+  initial score, agency scope), the dispositions and whether each is in force, the clock (start, due, accept-by, state, evaluation window), gates G1 to G5 and G7,
   decision
   queue items, and the prediction feed.
 * `aydlette-reconcile`: one row per declared component: declared intent, what the observers saw, the Figure 6 cell, G4,

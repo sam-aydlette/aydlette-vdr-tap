@@ -48,6 +48,8 @@
 - A missing or stale shared feed fails G7 for every finding (T52): no advisory carries a prediction date, the newest is
   older than the governed `feed_max_age_hours` (default 48), or no advisory was read against the KEV catalog. Every
   output carries a `feeds` block with the newest prediction date and the KEV catalog versions read.
+- Each finding publishes its evaluation window (VER-TFR-EVU), read from the rule rows for the class, and whether its
+  first evaluation came after it.
 
 ## 0.2.0
 

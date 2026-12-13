@@ -583,6 +583,7 @@ class Evaluation:
     environmental: dict[str, Any] = field(default_factory=dict)
     check: dict[str, Any] = field(default_factory=dict)  # a configuration finding's record and chain (REQ-LEV-12)
     feed_gaps: list[str] = field(default_factory=list)  # a shared feed missing or stale (G7, T52)
+    evaluation_window: dict[str, Any] = field(default_factory=dict)  # VER-TFR-EVU: hours, late, basis
 
     def as_row(self) -> dict[str, Any]:
         row = dict(self.__dict__)
@@ -611,6 +612,7 @@ def evaluate(
     check_record: CheckRecord | None = None,
     chain: Chain | None = None,
     feed_gaps: tuple[str, ...] = (),
+    evaluation_window_hours: int | None = None,
 ) -> Evaluation:
     """Evaluate one finding. `timeframe_hours(pain, column)` returns hours or None (no timeframe, as for N1);
     `profile` is a validated profile. `top_level` is the scale's highest level, for G2. A configuration finding
@@ -708,6 +710,18 @@ def evaluate(
         first = first_evaluated
         basis = "first evaluation" if recorded else "first evaluation (this one: none recorded, no detection time)"
     start = first
+    # The evaluation window (VER-TFR-EVU, read from the rules, REQ-RUL-1): the first evaluation should come within it
+    # after detection. A late one is published; it changes no deadline, which already counts from detection.
+    window: dict[str, Any] = {"hours": evaluation_window_hours, "late": None, "basis": "no class: window not read"}
+    if evaluation_window_hours is not None:
+        if detected is None:
+            window.update(late=False, basis="no detection time: evaluated on first sight")
+        else:
+            limit = detected + timedelta(hours=evaluation_window_hours)
+            late = first_evaluated > limit
+            window.update(
+                late=late, basis=f"first evaluation {'after' if late else 'by'} {limit.isoformat()} (VER-TFR-EVU)"
+            )
     d_on = in_force[MITIGATED].decided_on if MITIGATED in in_force else None
     if d_on is not None and "mitigation" in values:
         start, basis = datetime.combine(d_on, datetime.min.time(), tzinfo=now.tzinfo), "verified mitigation"
@@ -780,4 +794,5 @@ def evaluate(
         environmental=env,
         check=check,
         feed_gaps=list(feed_gaps),
+        evaluation_window=window,
     )  # fmt: skip

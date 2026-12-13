@@ -82,6 +82,7 @@ The method never carries a FedRAMP number in code. Timeframes, the maximum overd
 | req-aydlette-vdr-rules-1 | A new rules level fails until mapped | Implemented | T19: The pinned rules add a level to the impact scale; the profile is refused until its mapping covers it. | `test_t19_a_new_rules_level_fails_until_the_mapping_covers_it` |
 | req-aydlette-vdr-rules-2 | Timeframes read from rule rows | Implemented | REQ-RUL-1: Every due date comes from `deadline_hours` and every accept-by from `acceptance_hours`; no timeframe constant exists in the plugin. | `test_due_dates_come_from_the_seeded_rule_rows` (grid) |
 | req-aydlette-vdr-rules-3 | Outputs record the rules | In Development | REQ-RUL-2: Every Search output carries the `rules` block (source, row count, read date, URLs). | Built in `rules_block`; needs a grid test. |
+| req-aydlette-vdr-rules-4 | The evaluation window is read from the rules | Implemented | REQ-RUL-1: "evaluation windows … MUST be read from the machine-readable rules". With a class, each finding publishes the VER-TFR-EVU window from `evaluation_hours` and whether its first evaluation came after it. A late evaluation moves no deadline, which counts from detection. | `test_an_evaluation_after_the_window_is_published_late_and_moves_no_deadline`, `test_the_evaluation_window_comes_from_the_seeded_rule_rows` (grid) |
 
 ### One Finding Stream
 ----
