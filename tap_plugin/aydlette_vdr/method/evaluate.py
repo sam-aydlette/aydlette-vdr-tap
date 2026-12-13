@@ -519,6 +519,37 @@ def pain(band: str, tier: str, scope: str, profile: dict[str, Any]) -> tuple[str
     }
 
 
+# ---------------------------------------------------------------------------------------------------------------- feeds
+def feed_status(
+    advisories: list[tuple[date | None, bool | None, str | None]], now: datetime, max_age_hours: int
+) -> tuple[tuple[str, ...], dict[str, Any]]:
+    """Whether the shared feeds the advisories rely on are present and current (G7, T52, REQ-LEV-2).
+
+    `advisories` holds, for each advisory an open finding concerns, its prediction date, its KEV answer and the KEV
+    catalog version it was read from. With no advisory, no feed is needed. A prediction feed none of them carries, or
+    whose newest date is older than the governed maximum age, is a gap; so is a KEV catalog none of them was read from.
+    A gap fails G7 for every finding, because every team relies on the shared feeds."""
+    gaps: list[str] = []
+    dates = [d for d, _, _ in advisories if d is not None]
+    newest = max(dates) if dates else None
+    versions = sorted({v for _, _, v in advisories if v})
+    if advisories:
+        if newest is None:
+            gaps.append("prediction feed missing: no advisory carries a prediction date")
+        elif datetime.combine(newest, datetime.min.time(), tzinfo=now.tzinfo) < now - timedelta(hours=max_age_hours):
+            gaps.append(f"prediction feed stale: newest date {newest.isoformat()}, older than {max_age_hours} h")
+        if all(kev is None for _, kev, _ in advisories):
+            gaps.append("KEV catalog not read: no advisory has a KEV answer")
+    block = {
+        "advisories": len(advisories),
+        "prediction_newest": newest.isoformat() if newest else NOT_RECORDED,
+        "kev_catalog_versions": versions or [NOT_RECORDED],
+        "max_age_hours": max_age_hours,
+        "gaps": gaps,
+    }
+    return tuple(gaps), block
+
+
 # --------------------------------------------------------------------------------------------------------------- result
 @dataclass
 class Evaluation:
@@ -551,6 +582,7 @@ class Evaluation:
     prediction: dict[str, Any] = field(default_factory=dict)
     environmental: dict[str, Any] = field(default_factory=dict)
     check: dict[str, Any] = field(default_factory=dict)  # a configuration finding's record and chain (REQ-LEV-12)
+    feed_gaps: list[str] = field(default_factory=list)  # a shared feed missing or stale (G7, T52)
 
     def as_row(self) -> dict[str, Any]:
         row = dict(self.__dict__)
@@ -578,6 +610,7 @@ def evaluate(
     top_level: str,
     check_record: CheckRecord | None = None,
     chain: Chain | None = None,
+    feed_gaps: tuple[str, ...] = (),
 ) -> Evaluation:
     """Evaluate one finding. `timeframe_hours(pain, column)` returns hours or None (no timeframe, as for N1);
     `profile` is a validated profile. `top_level` is the scale's highest level, for G2. A configuration finding
@@ -704,7 +737,8 @@ def evaluate(
         "G3": bool(group == "open" and due is not None and now >= due and not decided),
         "G4": bool(decl is not None and decl.undeclared_exposure),
         "G5": bool(declaration_gaps(decl)),
-        "G7": bool(decl is not None and decl.observer_gaps),
+        # Detection failed: a component's observers, or a shared feed every finding relies on (T52: all teams).
+        "G7": bool((decl is not None and decl.observer_gaps) or feed_gaps),
     }
     if not resolved:
         queue.append(
@@ -745,4 +779,5 @@ def evaluate(
         },
         environmental=env,
         check=check,
+        feed_gaps=list(feed_gaps),
     )  # fmt: skip

@@ -40,7 +40,9 @@ Flows: an undeclared observed flow from a public component into an internal one 
 other undeclared flows are queued, and the receiver inherits the sender's data flags until someone decides (T47). A
 declared flow that carries a flag the receiver lacks, or states neither its contents nor a metadata reason, fails G5.
 Observers must have looked within `observer_freshness_hours` (at most 24): inside-out for every component, outside-in
-too for public-edge ones, or G7 fails. An observation dated after the evaluation instant is not fresh.
+too for public-edge ones, or G7 fails. An observation dated after the evaluation instant is not fresh. G7 also fails
+for every finding when the shared feeds are missing or stale: no advisory carries a prediction date, the newest is older
+than `feed_max_age_hours` (default 48), or no advisory was read against the KEV catalog (T52).
 
 ## The environmental vector
 
@@ -164,7 +166,7 @@ A profile is refused (the Search fails) when θ or its rationale is missing, whe
 ## Not in v0.1
 
 * Observers themselves: the core reads observations; adapters make them (aydlette-vdr-aws-tap has inside-out and outside-in).
-* G6, the build side of G7 (stale scanner databases, missing feeds), signing, two-tier publication, run records, and the decision queue as a published product. These belong to
+* G6, the scanner-error side of G7, signing, two-tier publication, run records, and the decision queue as a published product. These belong to
   the pipeline.
 * Template inheritance (REQ-IRV-7) beyond what an adapter groups, third-party linked findings (REQ-TPR) and rating
   history (REQ-PAI-2).

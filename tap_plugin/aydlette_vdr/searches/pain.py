@@ -313,6 +313,12 @@ def evaluate_rows(
         if d in disp_rows:
             disps_of[f].append(_disposition(disp_rows[d]))
 
+    # The shared feeds (G7, T52): every advisory an open finding concerns, with its prediction date and KEV answer.
+    feed_gaps, feeds_block = m.feed_status(
+        [(v.epss_date, v.kev, v.kev_catalog_version) for v in vulns.values() if is_advisory(v.vuln_id)],
+        now,
+        profile.get("feed_max_age_hours", 48),
+    )
     check_records = _check_records(db_alias=db_alias)
     max_overdue = acceptance_hours(db_alias=db_alias)
 
@@ -390,6 +396,7 @@ def evaluate_rows(
         return m.evaluate(
             item["finding"], item["decls"], disps_of.get(item["fid"], []), profile, now=now, timeframe_hours=timeframe,
             max_overdue_hours=max_overdue, top_level=LEVELS[-1], check_record=item["record"], chain=chain,
+            feed_gaps=feed_gaps,
         )  # fmt: skip
 
     def lev_by_component(evals: list[m.Evaluation]) -> dict[str, set[str]]:
@@ -434,9 +441,10 @@ def evaluate_rows(
         "rules": rules_block(db_alias=db_alias),
         "fedramp_class": p.get("fedramp_class"),
         "evaluated_at": now.isoformat(),
+        "feeds": feeds_block,
         "not_evaluated": [
             "G6 (signing and build integrity)",
-            "the build side of G7 (stale scanner databases, missing feeds)",
+            "the build side of G7 (scanner errors)",
         ],
     }
     return rows, block

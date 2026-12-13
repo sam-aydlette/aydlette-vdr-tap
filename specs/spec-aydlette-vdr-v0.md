@@ -435,7 +435,7 @@ RID: `req-aydlette-vdr-gates`
 
 Status: `In Development`
 
-Every evaluated finding carries G1 (KEV past due), G2 (top-rated, reachable, likely exploitable, undecided), G3 (past its timeframe), G4 (undeclared exposure), G5 (missing or contradicting declarations) and G7 (missing or stale observations). The summary Search aggregates them. G6 (build integrity) and the build side of G7 (stale scanner databases) are the publication pipeline's, and every output lists them as not evaluated. Gate modes, team-scoped blocking and planted-condition drills are not built.
+Every evaluated finding carries G1 (KEV past due), G2 (top-rated, reachable, likely exploitable, undecided), G3 (past its timeframe), G4 (undeclared exposure), G5 (missing or contradicting declarations) and G7 (missing or stale observations, or a missing or stale shared feed, which fails G7 for every finding). The summary Search aggregates them. G6 (build integrity) and the scanner-error side of G7 are the publication pipeline's, and every output lists them as not evaluated. Gate modes, team-scoped blocking and planted-condition drills are not built.
 
 #### From the paper
 
@@ -459,7 +459,7 @@ Every evaluated finding carries G1 (KEV past due), G2 (top-rated, reachable, lik
 | req-aydlette-vdr-gates-4 | Integrity failure blocks publication | Backlog | T17, T20: An output built from one inventory while another is published fails G6; nothing new is published and a status record names the failure. | G6 belongs to the publication pipeline, not this plugin. |
 | req-aydlette-vdr-gates-5 | Detect-and-recover publishes the recovery | Backlog | T21: A gate in detect-and-recover mode lets the build proceed and publishes the finding, a queue item and its recovery clock. | Gate modes are not modeled (REQ-GAT-4). |
 | req-aydlette-vdr-gates-6 | Gates block only the owning team | Backlog | T51: G4 fails for a component owned by team A. Then: Team A’s deploys are held. Team B deploys. | No team ownership is modeled (REQ-GAT-3). |
-| req-aydlette-vdr-gates-7 | A stale vulnerability database fails G7 for all | Backlog | T52: The shared vulnerability database is stale. Then: G7 fails for every team. | The build side of G7 is the pipeline's. |
+| req-aydlette-vdr-gates-7 | A stale vulnerability database fails G7 for all | Implemented | T52: The shared vulnerability database is stale. Then: G7 fails for every team. The prediction feed is stale when the newest prediction date among the advisories open findings concern is older than the governed `feed_max_age_hours` (default 48), and missing when none carries one; a KEV catalog none of them was read from is missing too. Every output publishes the feeds block. | `test_t52_a_stale_or_missing_feed_fails_g7_for_every_finding`, `test_feed_status_reads_the_newest_date_and_the_kev_catalog` |
 | req-aydlette-vdr-gates-8 | A mode change needs a decision record | Backlog | T53: A gate’s configured mode changes with no decision record. Then: The build fails. | REQ-GAT-4. |
 | req-aydlette-vdr-gates-9 | A planted condition appears within one cycle | Proposed | T72: A security group opened by hand on a test component appears as a finding or a G4 failure within one scheduled cycle; the change and cleanup are logged. | A live drill (REQ-GAT-5), run with the assessor, not a unit test. |
 
@@ -657,10 +657,10 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 
 | Appendix B tests | Count |
 | --- | ---: |
-| Implemented | 61 |
+| Implemented | 62 |
 | In Development | 2 |
 | Proposed | 3 |
-| Backlog | 23 |
+| Backlog | 22 |
 | Total | 89 |
 
 | Test | Acceptance criteria |
@@ -716,7 +716,7 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 | T49 | req-aydlette-vdr-lev-8 (Backlog) |
 | T50 | req-aydlette-vdr-lev-9 (Backlog) |
 | T51 | req-aydlette-vdr-gates-6 (Backlog) |
-| T52 | req-aydlette-vdr-gates-7 (Backlog) |
+| T52 | req-aydlette-vdr-gates-7 (Implemented) |
 | T53 | req-aydlette-vdr-gates-8 (Backlog) |
 | T54 | req-aydlette-vdr-declarations-4 (Implemented) |
 | T55 | req-aydlette-vdr-lev-10 (Implemented) |

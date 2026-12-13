@@ -22,6 +22,7 @@ from tap_plugin.aydlette_vdr.method.evaluate import (
     Disposition,
     Finding,
     evaluate,
+    feed_status,
 )
 
 LEVELS = ("N1", "N2", "N3", "N4", "N5")
@@ -44,7 +45,7 @@ def P(**over):  # noqa: N802
     return prof.validate({**BASE, **over}, LEVELS)
 
 
-def ev(finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=None, chain=None):
+def ev(finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=None, chain=None, feed_gaps=()):
     return evaluate(
         finding or Finding("f", first_detected_at=NOW - timedelta(days=1)),
         list(decls),
@@ -56,6 +57,7 @@ def ev(finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=Non
         top_level="N5",
         check_record=check_record,
         chain=chain,
+        feed_gaps=feed_gaps,
     )
 
 
@@ -592,3 +594,25 @@ def test_an_unconfirmed_mitigation_lowers_nothing_and_starts_no_clock(kind):
     assert not e.dispositions[0]["in_force"] and e.group == "open" and e.pain == unmitigated.pain
     assert e.clock_start == start and e.clock_basis != "verified mitigation"
     assert [q["kind"] for q in e.queue] == ["mitigation-unverified"] and "waf-1" in e.queue[0]["why"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-gates-7")
+def test_t52_a_stale_or_missing_feed_fails_g7_for_every_finding():
+    gaps = ("prediction feed stale: newest date 2026-11-01, older than 48 h",)
+    for decl in (D(), D(intent="internal")):
+        assert ev(F(), [decl], feed_gaps=gaps).gates["G7"]
+    assert not ev(F(), [D()]).gates["G7"]  # fresh observations, current feeds
+
+
+@pytest.mark.spec("req-aydlette-vdr-gates-7")
+def test_feed_status_reads_the_newest_date_and_the_kev_catalog():
+    fresh, stale = TODAY - timedelta(days=1), TODAY - timedelta(days=5)
+    gaps, block = feed_status([(stale, False, "2026.11.01"), (fresh, None, None)], NOW, 48)
+    assert gaps == () and block["prediction_newest"] == fresh.isoformat()
+    assert block["kev_catalog_versions"] == ["2026.11.01"]
+    gaps, _ = feed_status([(stale, False, "v")], NOW, 48)
+    assert gaps and gaps[0].startswith("prediction feed stale")
+    gaps, block = feed_status([(None, None, None)], NOW, 48)
+    assert [g.split(":")[0] for g in gaps] == ["prediction feed missing", "KEV catalog not read"]
+    assert block["kev_catalog_versions"] == ["not recorded"]
+    assert feed_status([], NOW, 48)[0] == ()  # no advisory needs no feed

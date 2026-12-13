@@ -42,6 +42,12 @@
   the exposure's opening, if later) instead of the run's time, so FedRAMP's deadlines stop moving forward each run. The
   clock starts at the earlier of detection and the first evaluation, and a finding with neither recorded takes its clock
   from this evaluation instead of having none.
+- A full or partial mitigation counts only once an observer or re-test confirms its control works (`tested`). Until
+  then it is queued as `mitigation-unverified`, lowers no rating and starts no clock. Migration `0004` rewords the
+  field's help text.
+- A missing or stale shared feed fails G7 for every finding (T52): no advisory carries a prediction date, the newest is
+  older than the governed `feed_max_age_hours` (default 48), or no advisory was read against the KEV catalog. Every
+  output carries a `feeds` block with the newest prediction date and the KEV catalog versions read.
 
 ## 0.2.0
 
