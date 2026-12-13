@@ -13,8 +13,11 @@ NOW = datetime(2026, 11, 18, tzinfo=UTC)
 PROFILE = {"profile_id": "p", "version": "1", "sha256": "ab" * 32}
 
 
-def row(fid="f1", cid="c1", irv=False, basis="declared internal", lev=False, pain="N2", vuln=None):
-    return {"finding_id": fid, "finding_source": "scan", "source_key": f"k-{fid}", "component_id": cid, "irv": irv,
+RECORDED = "2026-11-01T00:00:00+00:00"  # a first evaluation an earlier run recorded
+
+
+def row(fid="f1", cid="c1", irv=False, basis="declared internal", lev=False, pain="N2", vuln=None, first=RECORDED):
+    return {"finding_id": fid, "first_evaluated_at": first, "finding_source": "scan", "source_key": f"k-{fid}", "component_id": cid, "irv": irv,
             "irv_basis": basis, "lev": lev, "lev_basis": "below theta", "pain": pain, "band": "high", "band_basis": "CVSS base score 7.5", "criticality": "high", "classification_basis": "declared high",
             "vuln_id": vuln}  # fmt: skip
 
@@ -84,7 +87,8 @@ def test_several_cves_on_one_finding_combine_to_the_worst():
     assert (
         ev["node"]["internet_reachable"] and ev["node"]["likely_exploitable"] and "PAIN N4" in ev["node"]["rationale"]
     )
-    assert counts == {"evaluations": 1, "backed_unreachable": 0, "irv": 1, "lev": 1, "no_exposure": 0}
+    assert counts == {"evaluations": 1, "backed_unreachable": 0, "irv": 1, "lev": 1, "no_exposure": 0,
+                      "first_evaluations": 0}  # fmt: skip
 
 
 @pytest.mark.spec("req-aydlette-vdr-bridge-5")
@@ -104,7 +108,8 @@ def test_one_evaluation_per_open_exposure_and_none_without_one():
     assert sorted(e["node"]["container_ref"] for e in written) == ["c-a", "c-b"]
     assert {e["node"]["finding_source_key"] for e in written} == {"k-f1"}
     assert len(kinds(doc, vb.CITES_INPUT)) == 2 and len(kinds(doc, vb.EVIDENCE)) == 1
-    assert counts == {"evaluations": 2, "backed_unreachable": 2, "irv": 0, "lev": 0, "no_exposure": 1}
+    assert counts == {"evaluations": 2, "backed_unreachable": 2, "irv": 0, "lev": 0, "no_exposure": 1,
+                      "first_evaluations": 0}  # fmt: skip
 
 
 @pytest.mark.spec("req-aydlette-vdr-bridge-7")
@@ -124,3 +129,29 @@ def test_an_evaluation_written_unbacked_withdraws_an_earlier_citation():
     # With every evaluation backed there is nothing to withdraw.
     doc, _ = vb.build_evaluations([row("f1")], {"c1": state()}, PROFILE, NOW, [exposure("f1")])
     assert "deletes" not in doc["batches"][0]
+
+
+@pytest.mark.spec("req-aydlette-vdr-clock-7")
+def test_the_first_evaluation_is_recorded_once_and_carried_into_evaluated_at():
+    # No first evaluation recorded: this run is the first. A facts node records it, against the finding's own key, and
+    # the evaluation is dated by it.
+    doc, counts = vb.build_evaluations([row(first=NOW.isoformat())], {"c1": state()}, PROFILE, NOW, [exposure()])
+    (facts,) = [n for n in doc["batches"][0]["nodes"] if n["entity"]["entity_type"] == vb.FACTS]
+    assert facts["node"] == {"source": "aydlette_vdr", "facts_key": "first-evaluation:scan:k-f1",
+                             "first_evaluated_at": NOW.isoformat()}  # fmt: skip
+    (describes,) = kinds(doc, vb.DESCRIBES)
+    assert describes["edge"]["to_key"] == {"entity_type": vb.FINDING, "key": {"source": "scan", "source_key": "k-f1"}}
+    assert counts["first_evaluations"] == 1
+    assert kinds(doc, vb.EVALUATION)[0]["node"]["evaluated_at"] == NOW.isoformat()
+    # Recorded earlier: nothing new is written, and the evaluation keeps the recorded time, not this run's (C10).
+    doc, counts = vb.build_evaluations([row()], {"c1": state()}, PROFILE, NOW, [exposure()])
+    assert counts["first_evaluations"] == 0 and not kinds(doc, vb.FACTS)
+    assert kinds(doc, vb.EVALUATION)[0]["node"]["evaluated_at"] == RECORDED
+
+
+@pytest.mark.spec("req-aydlette-vdr-clock-7")
+def test_an_exposure_opened_after_the_first_evaluation_is_evaluated_from_its_opening():
+    # fedramp_20x_vdr counts an evaluation only if it is dated at or after the exposure last opened.
+    reopened = {**exposure(), "opened_at": "2026-11-10T00:00:00+00:00"}
+    doc, _ = vb.build_evaluations([row()], {"c1": state()}, PROFILE, NOW, [reopened])
+    assert kinds(doc, vb.EVALUATION)[0]["node"]["evaluated_at"] == "2026-11-10T00:00:00+00:00"

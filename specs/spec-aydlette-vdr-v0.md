@@ -362,7 +362,7 @@ RID: `req-aydlette-vdr-clock`
 
 Status: `In Development`
 
-The clock starts at the first evaluation (or detection, when evaluated in the same pass) and carries forward. A verified mitigation that changes the rating starts a new clock; any other change selects a new timeframe from the same start. The maximum overdue period counts from the first evaluation and never resets; past it, a finding is reported as accepted. A KEV due date caps the deadline.
+The clock starts at the earlier of detection and the first evaluation, and carries forward; the evaluations collector records the first evaluation once. A verified mitigation that changes the rating starts a new clock; any other change selects a new timeframe from the same start. The maximum overdue period counts from the first evaluation and never resets; past it, a finding is reported as accepted. A KEV due date caps the deadline.
 
 #### From the paper
 
@@ -372,7 +372,7 @@ The clock starts at the first evaluation (or detection, when evaluated in the sa
 
 #### Implementation
 
-`method/evaluate.py` (the clock block in `evaluate`).
+`method/evaluate.py` (the clock block in `evaluate`); `vdr_bridge.py` and the evaluations collector record the first evaluation as a `finding_facts` node of source `aydlette_vdr` and date each evaluation by it; `searches/pain.py` merges a finding's facts nodes (`merge_facts`).
 
 #### Acceptance Criteria
 
@@ -384,6 +384,8 @@ The clock starts at the first evaluation (or detection, when evaluated in the sa
 | req-aydlette-vdr-clock-4 | Successive mitigations cannot pass the limit | In Development | T36: Successive mitigations that move the deadline past the overdue limit from first evaluation are reported accepted when the limit ends. | Built (accept-by is fixed to first evaluation); needs a test. |
 | req-aydlette-vdr-clock-5 | A KEV due date caps the deadline | Implemented | REQ-DLN-1:  | `test_kev_due_date_caps_the_deadline` |
 | req-aydlette-vdr-clock-6 | Likely overdue is reported | In Development | REQ-DLN-2: A finding inside the governed margin before its deadline is reported likely overdue. | Built (`likely_overdue_margin_hours`); needs a test. |
+| req-aydlette-vdr-clock-7 | The first evaluation is recorded once | Implemented | REQ-DLN-1: "The first detection and first evaluation times MUST carry forward across builds." The evaluations collector records a finding's first evaluation the first time it rates it and never rewrites it, and every evaluation it writes is dated by that time (never before the exposure last opened), not by the run. | `test_the_first_evaluation_is_recorded_once_and_carried_into_evaluated_at`, `test_an_exposure_opened_after_the_first_evaluation_is_evaluated_from_its_opening`, `test_a_second_run_keeps_the_first_evaluation_and_the_evaluation_time`, `test_several_facts_nodes_merge_with_the_earliest_first_evaluation` |
+| req-aydlette-vdr-clock-8 | Every finding has a clock | Implemented | The clock section: the clock starts at "the first evaluation", and an evaluation "can start the clock at detection. That is never later than the true evaluation time, so it never extends a deadline." The clock starts at the earlier of detection and the first evaluation; with neither recorded, this evaluation is the first. | `test_a_finding_with_no_detection_time_gets_its_clock_from_this_evaluation`, `test_the_clock_starts_at_the_earlier_of_detection_and_the_first_evaluation` |
 
 ### Dispositions
 ----

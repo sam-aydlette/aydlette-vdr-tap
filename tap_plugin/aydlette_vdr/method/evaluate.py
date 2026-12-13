@@ -533,6 +533,7 @@ class Evaluation:
     column: str
     dispositions: list[dict[str, Any]] = field(default_factory=list)
     group: str = "open"  # open | false_positive | fully_mitigated
+    first_evaluated_at: datetime | None = None  # recorded, or this evaluation's time when none is (REQ-DLN-1)
     clock_start: datetime | None = None
     clock_basis: str = ""
     due_at: datetime | None = None
@@ -547,7 +548,7 @@ class Evaluation:
 
     def as_row(self) -> dict[str, Any]:
         row = dict(self.__dict__)
-        for key in ("clock_start", "due_at", "accept_by"):
+        for key in ("first_evaluated_at", "clock_start", "due_at", "accept_by"):
             row[key] = row[key].isoformat() if row[key] else None
         return row
 
@@ -647,8 +648,17 @@ def evaluate(
     # Re-evaluation never restarts the clock: a new declaration or a new observation changes the deadline's length, not
     # when it began, so re-rating a finding cannot be used to gain time. Only a verified mitigation that changed the
     # rating starts a new one (below).
-    first = finding.first_evaluated_at or finding.first_detected_at
-    start, basis = first, "first evaluation" if finding.first_evaluated_at else "detection (evaluated in the same pass)"
+    # The first evaluation is the one recorded, or this one when none is. The clock starts at the earlier of it and
+    # detection: a detection time is never later than the true evaluation, so starting there never extends a deadline.
+    recorded = finding.first_evaluated_at
+    first_evaluated = recorded or now
+    detected = finding.first_detected_at
+    if detected is not None and detected < first_evaluated:
+        first, basis = detected, "detection (never later than the first evaluation)"
+    else:
+        first = first_evaluated
+        basis = "first evaluation" if recorded else "first evaluation (this one: none recorded, no detection time)"
+    start = first
     d_on = in_force[MITIGATED].decided_on if MITIGATED in in_force else None
     if d_on is not None and "mitigation" in values:
         start, basis = datetime.combine(d_on, datetime.min.time(), tzinfo=now.tzinfo), "verified mitigation"
@@ -705,8 +715,8 @@ def evaluate(
         finding_id=finding.finding_id, resolved=resolved, component_id=decl.component_id if decl else None,
         irv=irv_value, irv_basis=irv_basis, lev=lev_value, lev_basis=lev_basis, pain=level, pain_values=values,
         band=band, band_basis=band_basis, criticality=tier, classification_basis=classification_basis, agency_scope=scope,
-        column=col, dispositions=records, group=group, clock_start=start, clock_basis=basis, due_at=due,
-        accept_by=accept_by, state=state, gates=gates, queue=queue,
+        column=col, dispositions=records, group=group, first_evaluated_at=first_evaluated, clock_start=start,
+        clock_basis=basis, due_at=due, accept_by=accept_by, state=state, gates=gates, queue=queue,
         declared_by={
             "classified_by": (decl.classified_by if decl else None) or NOT_RECORDED,
             "criticality_judged_by": (decl.criticality_judged_by if decl else None) or NOT_RECORDED,

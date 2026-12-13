@@ -33,3 +33,20 @@ def test_runner_keys_are_declared_in_the_manifest():
     for node in shipped().values():
         module, _, runner = node["definition"]["runner_key"].partition(":")
         assert manifest["searches"][runner].startswith(module + ".")
+
+
+@pytest.mark.spec("req-aydlette-vdr-clock-7")
+def test_several_facts_nodes_merge_with_the_earliest_first_evaluation():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from tap_plugin.aydlette_vdr.searches.pain import FACT_FIELDS, merge_facts
+
+    def facts(source, **kw):
+        return SimpleNamespace(**{**dict.fromkeys(FACT_FIELDS), "source": source, "facts_key": "k", **kw})
+
+    scanner = facts("scanner", scanner_severity="high", first_evaluated_at=datetime(2026, 11, 3, tzinfo=UTC))
+    ours = facts("aydlette_vdr", first_evaluated_at=datetime(2026, 11, 1, tzinfo=UTC), non_machine=False)
+    merged = merge_facts([scanner, ours])
+    assert merged.scanner_severity == "high" and merged.first_evaluated_at == datetime(2026, 11, 1, tzinfo=UTC)
+    assert merged.non_machine is False and merged.exploitation_observed is False

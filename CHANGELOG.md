@@ -37,6 +37,11 @@
 - The `vdr_evaluations` collector withdraws a backing that no longer holds. An evaluation written without reconciliation
   evidence deletes the `CITES_INPUT` edge an earlier run left, so other methods stop reading the component as not
   internet-reachable.
+- The first evaluation carries forward (REQ-DLN-1). The `vdr_evaluations` collector records a finding's first
+  evaluation once, as a `finding_facts` node of source `aydlette_vdr`, and dates each evaluation it writes by it (or by
+  the exposure's opening, if later) instead of the run's time, so FedRAMP's deadlines stop moving forward each run. The
+  clock starts at the earlier of detection and the first evaluation, and a finding with neither recorded takes its clock
+  from this evaluation instead of having none.
 
 ## 0.2.0
 

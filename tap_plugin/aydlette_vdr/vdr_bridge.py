@@ -12,6 +12,11 @@ exposure of one finding carries the finding's answer):
 * `pain` stays null: this method hands over no PAIN. Its rating is in `rationale`, with the bases of all three and the
   governed profile with its digest.
 * `evaluator` is `aydlette_vdr`, the evaluator this plugin registers for the scheme (`apps.py`).
+* `evaluated_at` is the finding's first evaluation, carried forward (REQ-DLN-1), or the time the exposure last opened if
+  that is later. It is never the run's time, so the deadline FedRAMP's report counts from it does not move each run.
+
+A finding this method rates for the first time also gets a `finding_facts` node of source `aydlette_vdr` that records
+its first evaluation. It is written once and never rewritten.
 
 A rated finding with no open exposure gets no evaluation and is counted (`no_exposure`): a finding that names no
 vulnerability has none, and neither does one the exposure collector has not reached yet.
@@ -43,6 +48,9 @@ EVALUATION = "fedramp_20x_vdr__vdr_evaluation"
 EVIDENCE = "compliance_core__compliance_evidence"
 EVALUATOR = "aydlette_vdr"  # what apps.py registers for the scheme; a factor counts only under this exact value
 EXPOSURE = "fedramp_20x_vdr__vdr_exposure"
+FINDING = "compliance_core__compliance_finding"
+FACTS = "aydlette_vdr__finding_facts"
+DESCRIBES = "DESCRIBES_FINDING__aydlette_vdr"
 EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
 CITES_INPUT = "CITES_INPUT__fedramp_20x_vdr"
 DIMS = {"fedramp.rule": "vdr", "vdr.scheme": SCHEME}
@@ -71,6 +79,18 @@ def _evidence_text(state: ComponentState) -> str:
     return "\n".join(lines)
 
 
+def evaluated_at(first_evaluated: str, opened_at: str | None) -> str:
+    """When this method evaluated an exposure: its finding's first evaluation, carried forward so the deadline FedRAMP's
+    report counts from it does not move with every run, but never before the exposure was last opened, since an
+    evaluation made before that backs nothing in fedramp_20x_vdr."""
+    first = datetime.fromisoformat(first_evaluated)
+    if opened_at:
+        opened = datetime.fromisoformat(str(opened_at))
+        if opened > first:
+            return opened.isoformat()
+    return first.isoformat()
+
+
 def build_evaluations(
     rows: list[dict[str, Any]],
     states: dict[str, ComponentState],
@@ -94,7 +114,7 @@ def build_evaluations(
     edges: list[dict[str, Any]] = []
     evidence_keys: dict[str, dict[str, Any]] = {}
     withdrawn: list[dict[str, Any]] = []
-    counts = {"evaluations": 0, "backed_unreachable": 0, "irv": 0, "lev": 0, "no_exposure": 0}
+    counts = {"evaluations": 0, "backed_unreachable": 0, "irv": 0, "lev": 0, "no_exposure": 0, "first_evaluations": 0}
 
     def edge(etype: str, frm: dict[str, Any], to: dict[str, Any], properties: dict[str, Any] | None = None) -> None:
         edges.append({
@@ -103,6 +123,23 @@ def build_evaluations(
         })  # fmt: skip
 
     for fid, rs in sorted(by_finding.items()):
+        # The first evaluation, recorded once and never rewritten (REQ-DLN-1). A row carries `now` as its first
+        # evaluation when none was recorded; this run is then the first, and a facts node of this plugin's records it.
+        first_evaluated = min(str(r["first_evaluated_at"]) for r in rs)
+        if first_evaluated == now.isoformat():
+            fkey = {
+                "source": SOURCE,
+                "facts_key": f"first-evaluation:{rs[0]['finding_source']}:{rs[0]['source_key']}"[:512],
+            }
+            nodes.append({
+                "entity": {"ref": f"x{len(nodes)}", "entity_type": FACTS, "dimensions": {"fedramp.rule": "vdr"},
+                           "name": f"First evaluation {rs[0]['source_key']}"[:255]},
+                "node": {**fkey, "first_evaluated_at": first_evaluated},
+            })  # fmt: skip
+            edge(DESCRIBES, {"from_key": {"entity_type": FACTS, "key": fkey}},
+                 {"to_key": {"entity_type": FINDING, "key": {"source": rs[0]["finding_source"],
+                                                              "source_key": rs[0]["source_key"]}}})  # fmt: skip
+            counts["first_evaluations"] += 1
         held = exposures_of.get(fid, [])
         if not held:
             counts["no_exposure"] += 1
@@ -130,7 +167,8 @@ def build_evaluations(
                 "entity": {"ref": f"v{len(nodes)}", "entity_type": EVALUATION, "dimensions": dict(DIMS),
                            "name": f"aydlette evaluation {first['source_key']}"[:255]},
                 "node": {**key, "likely_exploitable": lev, "internet_reachable": irv, "pain": None,
-                         "evaluator": EVALUATOR, "evaluated_at": now.isoformat(), "rationale": rationale},
+                         "evaluator": EVALUATOR, "evaluated_at": evaluated_at(first_evaluated, x.get("opened_at")),
+                         "rationale": rationale},
             })  # fmt: skip
             ev_ref = {"from_key": {"entity_type": EVALUATION, "key": key}}
             edge(EVALUATES, ev_ref, {"to_key": {"entity_type": EXPOSURE, "key": exposure_key}})

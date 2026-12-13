@@ -562,3 +562,19 @@ def test_a_change_to_the_defaults_changes_the_digest(monkeypatch):
     monkeypatch.setitem(prof.GLOBAL_DEFAULTS, "scale", raised)
     assert prof.digest(document) == document_only  # the document alone cannot see the change
     assert prof.digest(prof.merged(document)) != before
+
+
+@pytest.mark.spec("req-aydlette-vdr-clock-8")
+def test_a_finding_with_no_detection_time_gets_its_clock_from_this_evaluation():
+    e = ev(Finding("f", cvss_vector=NET, cvss_score=8.0), [D()])  # N4 lev_irv: 96 h
+    assert e.clock_start == NOW and e.first_evaluated_at == NOW and e.due_at == NOW + timedelta(hours=96)
+    assert e.clock_basis.startswith("first evaluation (this one")
+
+
+@pytest.mark.spec("req-aydlette-vdr-clock-8")
+def test_the_clock_starts_at_the_earlier_of_detection_and_the_first_evaluation():
+    detected, evaluated = NOW - timedelta(days=3), NOW - timedelta(days=1)
+    late = ev(F(first_detected_at=detected, first_evaluated_at=evaluated), [D()])
+    assert late.clock_start == detected and late.first_evaluated_at == evaluated  # an evaluation never extends it
+    early = ev(F(first_detected_at=evaluated, first_evaluated_at=detected), [D()])
+    assert early.clock_start == detected and early.clock_basis == "first evaluation"

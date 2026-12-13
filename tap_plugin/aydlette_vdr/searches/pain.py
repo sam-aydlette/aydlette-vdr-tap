@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
@@ -138,6 +139,32 @@ def _disposition(row: Disposition) -> m.Disposition:
         tested=bool(row.tested), pain_after=row.pain_after, vex_version=row.vex_version,
         vex_withdrawn=bool(row.vex_withdrawn),
     )  # fmt: skip
+
+
+#: The facts fields the method reads. A finding may have several facts nodes: a scanner's, and the one this plugin's
+#: evaluations collector writes to record the first evaluation.
+FACT_FIELDS = (
+    "scanner_severity", "access_network", "access_privileges", "access_user_interaction", "exploitation_observed",
+    "ssvc_exploitation", "ssvc_automatable", "ssvc_technical_impact", "ssvc_source", "ssvc_recorded_at", "fix_state",
+    "deployed_version", "first_evaluated_at", "non_machine", "prediction_model",
+)  # fmt: skip
+
+
+def merge_facts(rows: list[Any]) -> SimpleNamespace:
+    """One finding's facts from all its facts nodes, in a stable order (by source, then key). Each field takes the first
+    recorded value, with three exceptions: the first evaluation is the earliest recorded (REQ-DLN-1), and exploitation
+    seen or a non-machine finding counts if any node says so."""
+    ordered = sorted(rows, key=lambda r: (str(r.source), str(r.facts_key)))
+    merged: dict[str, Any] = {}
+    for name in FACT_FIELDS:
+        values = [getattr(r, name) for r in ordered if getattr(r, name) is not None]
+        if name == "first_evaluated_at":
+            merged[name] = min(values) if values else None
+        elif name in ("exploitation_observed", "non_machine"):
+            merged[name] = any(values)
+        else:
+            merged[name] = values[0] if values else None
+    return SimpleNamespace(**merged)
 
 
 def _check_records(*, db_alias: str) -> dict[str, tuple[m.CheckRecord, str]]:
@@ -273,11 +300,12 @@ def evaluate_rows(
                 )
 
     facts_rows = read_scope.node_relation(scope, FindingFacts, db_alias=db_alias)
-    facts_of: dict[str, FindingFacts] = {}
     fact_ids = {str(r.entity_id): r for r in facts_rows}
+    facts_by_finding: dict[str, list[FindingFacts]] = defaultdict(list)
     for fa, f in _pairs(DESCRIBES, db_alias=db_alias, to_entity_id__in=ids):
         if fa in fact_ids:
-            facts_of[f] = fact_ids[fa]
+            facts_by_finding[f].append(fact_ids[fa])
+    facts_of = {f: merge_facts(rows) for f, rows in facts_by_finding.items()}
 
     disp_rows = {str(r.entity_id): r for r in read_scope.node_relation(scope, Disposition, db_alias=db_alias)}
     disps_of: dict[str, list[m.Disposition]] = defaultdict(list)

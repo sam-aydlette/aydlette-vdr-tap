@@ -62,7 +62,7 @@ class VdrEvaluationsCollector(CollectorBase):
             return
         names = {str(k): v for k, v in Entity.objects.filter(pk__in=sorted(states)).values_list("pk", "name")}
         doc, counts = build_evaluations(rows, states, block["profile"], now, open_exposure_rows(), names)
-        if not counts["evaluations"]:
+        if not counts["evaluations"] and not counts["first_evaluations"]:
             summary = (
                 f"No open exposures for {counts['no_exposure']} rated findings: nothing to evaluate. Run "
                 "fedramp_20x_vdr:vdr_exposures first."
@@ -75,7 +75,8 @@ class VdrEvaluationsCollector(CollectorBase):
         summary = (
             f"{counts['evaluations']} exposures evaluated (scheme aydlette): {counts['irv']} IRV, {counts['lev']} LEV; "
             f"{counts['backed_unreachable']} not internet-reachable with reconciliation evidence; "
-            f"{counts['no_exposure']} rated findings have no open exposure."
+            f"{counts['no_exposure']} rated findings have no open exposure; "
+            f"{counts['first_evaluations']} first evaluations recorded."
         )
         report.set_summary(summary)
         report.info(_SITE_DONE, "BATCH_SUBMITTED", summary, message_data=counts)

@@ -73,3 +73,38 @@ def test_on_the_cve_grid_the_run_submits_evaluations(tmp_path: Path):
     g.mint_exposures()
     summary = run().report["summary"]
     assert "exposures evaluated (scheme aydlette)" in summary and not summary.startswith("0 "), summary
+
+
+@pytest.mark.spec("req-aydlette-vdr-clock-7")
+def test_a_second_run_keeps_the_first_evaluation_and_the_evaluation_time(tmp_path: Path):
+    pytest.importorskip(
+        "tap_plugin.vuln_mosaic.collectors.refresh.gridwrite", reason="needs vuln_mosaic installed beside aydlette_vdr"
+    )
+    from tap_plugin.aydlette_vdr.models import FindingFacts
+    from tap_plugin.aydlette_vdr.tests import cve_grid as g
+    from tap_plugin.fedramp_20x_vdr.models.vdr_evaluation import VdrEvaluation
+
+    g.build_grid()
+    g.enrich(tmp_path / "vuln-mosaic-home")
+    g.mint_exposures()
+    first = run()
+    assert "first evaluations recorded" in first.report["summary"], first.report["summary"]
+
+    def recorded() -> dict[str, Any]:
+        return dict(
+            FindingFacts.objects.filter(source="aydlette_vdr", facts_key__startswith="first-evaluation:").values_list(
+                "facts_key", "first_evaluated_at"
+            )
+        )
+
+    def evaluated() -> dict[str, Any]:
+        rows = VdrEvaluation.objects.filter(scheme="aydlette").values_list("finding_source_key", "evaluated_at")
+        return dict(rows)
+
+    once, dated = recorded(), evaluated()
+    assert once and dated
+    job = run_collection(Collector.objects.get(collector_registry="tap_plugin.aydlette_vdr.tests:vdr-evaluations-run"))
+    job.refresh_from_db()
+    assert (job.status, job.conclusion) == ("complete", "complete"), job.report
+    assert "; 0 first evaluations recorded." in job.report["summary"], job.report["summary"]
+    assert recorded() == once and evaluated() == dated  # REQ-DLN-1: carried forward, not restamped (C10)
