@@ -155,3 +155,14 @@ def test_an_exposure_opened_after_the_first_evaluation_is_evaluated_from_its_ope
     reopened = {**exposure(), "opened_at": "2026-11-10T00:00:00+00:00"}
     doc, _ = vb.build_evaluations([row()], {"c1": state()}, PROFILE, NOW, [reopened])
     assert kinds(doc, vb.EVALUATION)[0]["node"]["evaluated_at"] == "2026-11-10T00:00:00+00:00"
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-8")
+def test_a_group_is_backed_only_when_every_member_is():
+    rows = [row(cid="c1"), row(cid="c2")]
+    both = {"c1": state(), "c2": state()}
+    doc, counts = vb.build_evaluations(rows, both, PROFILE, NOW, [exposure()])
+    assert counts["backed_unreachable"] == 1 and len(kinds(doc, vb.CITES_INPUT)) == 2
+    doc, counts = vb.build_evaluations(rows, {**both, "c2": state(g7=["stale"])}, PROFILE, NOW, [exposure()])
+    assert counts["backed_unreachable"] == 0 and not kinds(doc, vb.CITES_INPUT)
+    assert len(doc["batches"][0]["deletes"]["edges"]) == 2  # each member's earlier citation is withdrawn

@@ -157,9 +157,14 @@ def build_evaluations(
                 for r in rs
             )  # fmt: skip
         )
-        cid = first.get("component_id")
-        state = states.get(cid) if cid else None
-        backed = not irv and all(backs_unreachable(r, state) for r in rs) and state is not None and cid is not None
+        # A group (one finding per component, REQ-IRV-6) is backed only when every member's reconciliation backs it.
+        cids = sorted({str(r["component_id"]) for r in rs if r.get("component_id")})
+        backed = (
+            not irv
+            and bool(cids)
+            and all(r.get("component_id") and str(r["component_id"]) in states for r in rs)
+            and all(backs_unreachable(r, states[str(r["component_id"])]) for r in rs)
+        )
         for x in held:
             exposure_key = {f: str(x[f]) for f in KEY_FIELDS}
             key = {**exposure_key, "scheme": SCHEME}
@@ -175,8 +180,8 @@ def build_evaluations(
             counts["evaluations"] += 1
             counts["irv"] += irv
             counts["lev"] += lev
-            if not backed or state is None or cid is None:
-                if cid is not None:
+            if not backed:
+                for cid in cids:
                     # An earlier run may have backed this evaluation. Named by key, so nothing is read here; where no
                     # such citation exists the delete matches nothing and is ignored.
                     withdrawn.append({
@@ -187,17 +192,20 @@ def build_evaluations(
                 continue
             # One evidence node per component, shared by every exposure on it: the evidence is about the component's
             # perimeter, not about any one finding, so a rerun refreshes it once and each evaluation's citation follows.
-            ekey = {"source": SOURCE, "source_key": f"reconcile:{cid}"}
-            if cid not in evidence_keys:
-                evidence_keys[cid] = ekey
-                nodes.append({
-                    "entity": {"ref": f"x{len(nodes)}", "entity_type": EVIDENCE, "dimensions": {"fedramp.rule": "vdr"},
-                               "name": f"No internet path: {(names or {}).get(cid) or cid}"[:255]},
-                    "node": {**ekey, "name": f"No internet path: {(names or {}).get(cid) or cid}"[:255],
-                             "kind": "scanner_output", "description": _evidence_text(state)},
-                })  # fmt: skip
-            edge(CITES_INPUT, ev_ref, {"to_key": {"entity_type": EVIDENCE, "key": ekey}},
-                 {"factors": ["internet_reachable"]})  # fmt: skip
+            for cid in cids:
+                state = states[cid]
+                ekey = {"source": SOURCE, "source_key": f"reconcile:{cid}"}
+                if cid not in evidence_keys:
+                    evidence_keys[cid] = ekey
+                    nodes.append({
+                        "entity": {"ref": f"x{len(nodes)}", "entity_type": EVIDENCE,
+                                   "dimensions": {"fedramp.rule": "vdr"},
+                                   "name": f"No internet path: {(names or {}).get(cid) or cid}"[:255]},
+                        "node": {**ekey, "name": f"No internet path: {(names or {}).get(cid) or cid}"[:255],
+                                 "kind": "scanner_output", "description": _evidence_text(state)},
+                    })  # fmt: skip
+                edge(CITES_INPUT, ev_ref, {"to_key": {"entity_type": EVIDENCE, "key": ekey}},
+                     {"factors": ["internet_reachable"]})  # fmt: skip
             counts["backed_unreachable"] += 1
 
     title = f"aydlette_vdr evaluations ({counts['evaluations']} exposures, {counts['backed_unreachable']} backed)"

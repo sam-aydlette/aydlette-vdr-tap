@@ -203,3 +203,18 @@ def test_criticality_follows_access_through_the_search():
     rec = {x["component"]: x for x in aydlette_reconcile(None, {"now": NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
     assert [q["kind"] for q in rec[grid.ids["role"]]["queue"]] == ["inherited-criticality"]
     assert rec[grid.ids["vault"]]["queue"] == []
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-8")
+def test_a_finding_on_two_components_is_one_finding_per_component_evaluated_at_the_most_exposed(g: Grid):
+    from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain
+
+    g.component("role")
+    fid = g.finding("role", "chk:LOG.1")
+    g.edge(g.ids["fn"], fid, "CARRIES_COMPLIANCE_FINDING__compliance_core")  # the public function carries it too
+    out = aydlette_pain(None, {"fedramp_class": "c", "now": NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
+    rows = [r for r in out["rows"] if r["finding_id"] == fid]
+    assert sorted(r["component_id"] for r in rows) == sorted([g.ids["fn"], g.ids["role"]])
+    assert all(r["component_group"] == sorted([g.ids["fn"], g.ids["role"]]) for r in rows)
+    assert all(r["irv"] for r in rows)  # the group takes its most exposed member, the public function
+    assert all("+" not in str(r["component_id"]) for r in out["rows"])

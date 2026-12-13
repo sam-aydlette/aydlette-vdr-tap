@@ -423,6 +423,9 @@ def evaluate_rows(
             break
         evals = again
 
+    # A result that matches several components becomes one finding per component, grouped and evaluated at its most
+    # exposed member (the paper's resolution section, REQ-IRV-6): one row per member, each carrying the group's
+    # evaluation and naming the group.
     rows: list[dict[str, Any]] = []
     for item, e in zip(items, evals, strict=True):
         f, vuln = item["f"], item["vuln"]
@@ -434,8 +437,10 @@ def evaluate_rows(
             vuln_id=vuln.vuln_id if vuln is not None else None,
             vector_source=item["vector_source"],
             resolved_via=item["via"],
+            component_group=list(item["components"]),
         )
-        rows.append(row)
+        members = item["components"] if len(item["components"]) > 1 else (row["component_id"],)
+        rows.extend({**row, "component_id": member} for member in members)
     block = {
         "method": "vulnerability-evidence (samaydlette.com/research/vulnerability-evidence.html)",
         "profile": profile_block,

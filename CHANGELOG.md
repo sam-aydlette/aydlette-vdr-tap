@@ -50,6 +50,9 @@
   output carries a `feeds` block with the newest prediction date and the KEV catalog versions read.
 - Each finding publishes its evaluation window (VER-TFR-EVU), read from the rule rows for the class, and whether its
   first evaluation came after it.
+- A finding carried by several components is published as one finding per component, each row naming the group
+  (`component_group`) and carrying the group's evaluation at its most exposed member, instead of one row on a joined
+  `a+b` id. The bridge backs a group's unreachability only when every member's reconciliation backs it.
 
 ## 0.2.0
 

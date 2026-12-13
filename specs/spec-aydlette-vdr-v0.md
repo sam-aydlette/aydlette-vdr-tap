@@ -220,6 +220,7 @@ A finding resolves to a component by the grid's own edges (`CARRIES_COMPLIANCE_F
 | req-aydlette-vdr-irv-5 | Deflection counts only when tested | Implemented | REQ-IRV-5: A deflection lowers IRV only when an outside-in triggering-payload test verified it. | `test_deflection_counts_only_when_tested` |
 | req-aydlette-vdr-irv-6 | More exposure is a significant change | Backlog | T41: A change moving a component from internal to public-edge records a significant-change evaluation (REQ-IRV-10). | Needs declaration history. |
 | req-aydlette-vdr-irv-7 | Re-evaluate on change events | Backlog | REQ-IRV-12: The inside-out observer re-evaluates on cloud change events, with the sweep as backstop. | SHOULD. The adapters run on a schedule today. |
+| req-aydlette-vdr-irv-8 | One finding per component, grouped | Implemented | REQ-IRV-6 and the resolution section: "A scanner result that matches several components becomes one finding per component. The findings are grouped, as VER-EVA-GRV allows, and the group is evaluated at its most exposed member." Each member gets its own row naming the group; the bridge backs the group's unreachability only when every member's reconciliation backs it. | `test_a_finding_on_two_components_is_one_finding_per_component_evaluated_at_the_most_exposed` (grid), `test_a_group_is_backed_only_when_every_member_is` |
 
 ### Likely Exploitability
 ----
