@@ -88,7 +88,9 @@ class Disposition:
     decided_on: date | None = None
     review_by: date | None = None
     control_id: str | None = None  # REQ-MIT-1: a mitigation names its control by inventory identifier
-    tested: bool = False  # a deflection is verified by an outside-in triggering-payload test (REQ-IRV-5)
+    # A deflection is verified by an outside-in triggering-payload test (REQ-IRV-5); a mitigation's control is confirmed
+    # to work by an observer or re-test (the clock section). Either way, `tested` records that the check passed.
+    tested: bool = False
     pain_after: str | None = None  # a partial mitigation's reduced rating (FRD-PMV)
     vex_version: str | None = None  # REQ-DSP-5: the product version a VEX statement covers
     vex_withdrawn: bool = False
@@ -256,6 +258,7 @@ def classification(decl: Declaration | None) -> tuple[str, str, str]:
 
 # -------------------------------------------------------------------------------------------------------- dispositions
 INCOMPLETE = "incomplete: "
+UNVERIFIED = "UNVERIFIED: "  # a mitigation no observer or re-test has confirmed
 
 
 def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bool, str]:
@@ -263,7 +266,8 @@ def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bo
 
     Every kind needs the reason, who decided and when (REQ-DSP-1; REQ-LEV-4 for an override). A record missing any of
     them is published with "not recorded" but is not in force, and a decision dated after today has not been made yet.
-    A reason that starts with `INCOMPLETE` names what is missing.
+    A reason that starts with `INCOMPLETE` names what is missing. A mitigation counts only once an observer or re-test
+    confirms its control works (the clock section); until then it lowers nothing and starts no clock (`UNVERIFIED`).
     """
     if d.kind not in KINDS:
         return False, f"unknown kind {d.kind!r}"
@@ -281,6 +285,8 @@ def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bo
         return False, "a mitigation names no control (REQ-MIT-1)"
     if d.kind == MITIGATED and not d.pain_after:
         return False, "a partial mitigation records no reduced rating (FRD-PMV)"
+    if d.kind in (FULLY_MITIGATED, MITIGATED) and not d.tested:
+        return False, f"{UNVERIFIED}no observer or re-test confirms that control {d.control_id} works"
     if d.kind == DEFLECTION and not d.tested:
         return False, "deflection not verified by an outside-in triggering-payload test (REQ-IRV-5)"
     if d.kind == VENDOR_DEPENDENCY and finding.fix_state not in ("none_planned", "pending"):
@@ -594,6 +600,16 @@ def evaluate(
         })  # fmt: skip
         if ok:
             in_force.setdefault(d.kind, d)
+        elif why.startswith(UNVERIFIED):
+            queue.append(
+                {
+                    "kind": "mitigation-unverified",
+                    "subject": d.disposition_id,
+                    "opened_at": opened,
+                    "why": why.removeprefix(UNVERIFIED),
+                    "options": "record the observer's or re-test's confirmation that the control works",
+                }
+            )
         elif why.startswith(INCOMPLETE):
             queue.append(
                 {

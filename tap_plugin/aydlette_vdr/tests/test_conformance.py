@@ -398,7 +398,7 @@ def test_t86_a_false_positive_is_not_rated():
 # ------------------------------------------------------------------------------------------------- dispositions, clock
 @pytest.mark.spec("req-aydlette-vdr-dispositions-3", "req-aydlette-vdr-pain-1")
 def test_t15_t23_fully_mitigated_is_n0_never_a_false_positive():
-    e = ev(F(cvss_vector=NET), [D()], [disp("fully_mitigated", control_id="flag:feature-x")])
+    e = ev(F(cvss_vector=NET), [D()], [disp("fully_mitigated", control_id="flag:feature-x", tested=True)])
     assert e.pain == "N0" and not e.lev and e.group == "fully_mitigated" and e.due_at is None
 
 
@@ -455,8 +455,10 @@ def test_t14_past_max_overdue_is_reported_accepted():
 @pytest.mark.spec("req-aydlette-vdr-clock-2")
 def test_t34_verified_mitigation_starts_a_new_clock_first_evaluation_unchanged():
     start = NOW - timedelta(days=10)
-    e = ev(F(cvss_vector=NET, first_evaluated_at=start), [D()],
-           [disp("mitigated", control_id="waf-1", pain_after="N2", decided_on=TODAY - timedelta(days=2))])  # fmt: skip
+    confirmed = disp(
+        "mitigated", control_id="waf-1", pain_after="N2", decided_on=TODAY - timedelta(days=2), tested=True
+    )
+    e = ev(F(cvss_vector=NET, first_evaluated_at=start), [D()], [confirmed])
     assert (
         e.pain == "N2"
         and e.clock_basis == "verified mitigation"
@@ -578,3 +580,15 @@ def test_the_clock_starts_at_the_earlier_of_detection_and_the_first_evaluation()
     assert late.clock_start == detected and late.first_evaluated_at == evaluated  # an evaluation never extends it
     early = ev(F(first_detected_at=evaluated, first_evaluated_at=detected), [D()])
     assert early.clock_start == detected and early.clock_basis == "first evaluation"
+
+
+@pytest.mark.spec("req-aydlette-vdr-dispositions-13")
+@pytest.mark.parametrize("kind", ["fully_mitigated", "mitigated"])
+def test_an_unconfirmed_mitigation_lowers_nothing_and_starts_no_clock(kind):
+    start = NOW - timedelta(days=10)
+    unconfirmed = disp(kind, control_id="waf-1", pain_after="N2", decided_on=TODAY - timedelta(days=2))
+    e = ev(F(cvss_vector=NET, first_evaluated_at=start), [D()], [unconfirmed])
+    unmitigated = ev(F(cvss_vector=NET, first_evaluated_at=start), [D()])
+    assert not e.dispositions[0]["in_force"] and e.group == "open" and e.pain == unmitigated.pain
+    assert e.clock_start == start and e.clock_basis != "verified mitigation"
+    assert [q["kind"] for q in e.queue] == ["mitigation-unverified"] and "waf-1" in e.queue[0]["why"]

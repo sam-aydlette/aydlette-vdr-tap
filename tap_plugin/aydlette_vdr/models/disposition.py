@@ -56,7 +56,10 @@ class Disposition(BaseModel):
     decided_on = c.opt_date("When it was decided.")
     review_by = c.opt_date("When it lapses. Null or past = not in force (REQ-DSP-1, -2).")
     control_id = c.opt_char(512, "A mitigation's control, by inventory identifier (REQ-MIT-1).")
-    tested = c.flag("A deflection was verified by an outside-in triggering-payload test (REQ-IRV-5).")
+    tested = c.flag(
+        "The check passed: a deflection's outside-in triggering-payload test (REQ-IRV-5), or the observer or re-test that "
+        "confirms a mitigation's control works."
+    )
     pain_after = c.opt_char(2, "A partial mitigation's reduced rating (FRD-PMV).")
     vex_version = c.opt_char(128, "The product version a VEX statement covers (REQ-DSP-5).")
     vex_withdrawn = c.flag("The VEX statement behind a false positive was changed or withdrawn (T70).")
