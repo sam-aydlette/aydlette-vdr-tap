@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
@@ -30,6 +30,19 @@ PROFILE_ENV = "AYDLETTE_VDR_PROFILE"
 _SITE_STARTED = "a1e0"
 _SITE_DONE = "a1e1"
 _SITE_NOTHING = "a1e2"
+
+
+def run_record(block: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """What this run evaluated with (REQ-PUB-5): the profile, the rules and feeds it read, and how many findings it
+    rated. TAP's job record holds the rest: run id, start, end, conclusion, and the plugin's release, commit and source
+    hash (req-tap-cares-collector-version)."""
+    return {
+        "profile": block["profile"],
+        "rules": block["rules"],
+        "feeds": block["feeds"],
+        "rated_rows": len(rows),
+        "findings": len({r["finding_id"] for r in rows}),
+    }
 
 
 class VdrEvaluationsCollector(CollectorBase):
@@ -55,10 +68,11 @@ class VdrEvaluationsCollector(CollectorBase):
         rows, block = evaluate_rows(
             {"profile_id": profile_id, "now": now.isoformat()}, deadlines=False, states_sink=states
         )
+        record = run_record(block, rows)
         if not rows:
             summary = "No open findings: nothing to evaluate."
             report.set_summary(summary)
-            report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary)
+            report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary, message_data={"run": record})
             return
         names = {str(k): v for k, v in Entity.objects.filter(pk__in=sorted(states)).values_list("pk", "name")}
         doc, counts = build_evaluations(rows, states, block["profile"], now, open_exposure_rows(), names)
@@ -68,7 +82,7 @@ class VdrEvaluationsCollector(CollectorBase):
                 "fedramp_20x_vdr:vdr_exposures first."
             )
             report.set_summary(summary)
-            report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary, message_data=counts)
+            report.info(_SITE_NOTHING, "NOTHING_TO_DO", summary, message_data={**counts, "run": record})
             return
         doc["metadata"] = build_header(doc)  # the versions this grid is at; the builder is pure and states none
         ctx.submit_grift(doc)
@@ -79,4 +93,4 @@ class VdrEvaluationsCollector(CollectorBase):
             f"{counts['first_evaluations']} first evaluations recorded."
         )
         report.set_summary(summary)
-        report.info(_SITE_DONE, "BATCH_SUBMITTED", summary, message_data=counts)
+        report.info(_SITE_DONE, "BATCH_SUBMITTED", summary, message_data={**counts, "run": record})

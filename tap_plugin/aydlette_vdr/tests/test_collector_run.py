@@ -75,6 +75,44 @@ def test_on_the_cve_grid_the_run_submits_evaluations(tmp_path: Path):
     assert "exposures evaluated (scheme aydlette)" in summary and not summary.startswith("0 "), summary
 
 
+@pytest.mark.spec("req-aydlette-vdr-publication-5")
+def test_a_run_records_the_profile_rules_feeds_and_counts_it_evaluated_with(tmp_path: Path):
+    pytest.importorskip(
+        "tap_plugin.vuln_mosaic.collectors.refresh.gridwrite", reason="needs vuln_mosaic installed beside aydlette_vdr"
+    )
+    from tap_plugin.aydlette_vdr.tests import cve_grid as g
+
+    g.build_grid()
+    g.enrich(tmp_path / "vuln-mosaic-home")
+    g.mint_exposures()
+    job = run()
+    records = [d["message_data"]["run"] for d in _diagnostics(job.report) if "run" in (d.get("message_data") or {})]
+    assert len(records) == 1, job.report
+    rec = records[0]
+    assert (
+        rec["profile"]["profile_id"] == "aydlette-starter" and rec["profile"]["sha256"] and rec["rules"]["rows"] > 0
+    ), rec
+    assert "gaps" in rec["feeds"] and rec["findings"] >= 1 and rec["rated_rows"] >= rec["findings"], rec
+
+
+def _diagnostics(report: Any) -> list[dict[str, Any]]:
+    """Every diagnostic dict anywhere in the stored report, whatever list it sits in."""
+    out: list[dict[str, Any]] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, dict):
+            if "message_code" in v:
+                out.append(v)
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+
+    walk(report)
+    return out
+
+
 @pytest.mark.spec("req-aydlette-vdr-clock-7")
 def test_a_second_run_keeps_the_first_evaluation_and_the_evaluation_time(tmp_path: Path):
     pytest.importorskip(

@@ -522,6 +522,7 @@ Every row carries its decision-queue items (kind, subject, opening time, why a p
 | req-aydlette-vdr-publication-2 | The public tier withholds open IRV and LEV | In Development | T26: The summary counts open findings that are both IRV and LEV, which the public tier must neither list nor count. | The count is built (`public_tier_withheld`); the tiers themselves are the pipeline's. |
 | req-aydlette-vdr-publication-3 | A missed run is published | Backlog | T73: A scheduled run does not start. Then: A missed run is published for its slot. The history does not show a clean day. | REQ-PUB-5: the pipeline's run history. |
 | req-aydlette-vdr-publication-4 | Assessor text matches its signed record | Backlog | T74: The text of an assessor finding in an output differs from the assessor’s signed record. Then: The build fails. | REQ-ASR-1: the pipeline's assessor input port. |
+| req-aydlette-vdr-publication-5 | A run records what it evaluated with | Implemented | REQ-PUB-5: the evaluations collector's report carries a run record: the profile (id, version, digest), the rules rows and when they were read, the feeds block, and how many findings and rows it rated. TAP's job record holds the run id, start and end, conclusion, and the plugin's release, commit and source hash. | `test_a_run_records_the_profile_rules_feeds_and_counts_it_evaluated_with` (grid). A run that fails before it evaluates (no governed profile) has only TAP's record, with its error. |
 
 ### Third-Party Resources
 ----

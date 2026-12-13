@@ -53,6 +53,8 @@
 - A finding carried by several components is published as one finding per component, each row naming the group
   (`component_group`) and carrying the group's evaluation at its most exposed member, instead of one row on a joined
   `a+b` id. The bridge backs a group's unreachability only when every member's reconciliation backs it.
+- Each evaluations run records what it evaluated with (REQ-PUB-5): the profile, rules, feeds and counts, in its run
+  report beside TAP's own record of the run and the plugin commit.
 
 ## 0.2.0
 
