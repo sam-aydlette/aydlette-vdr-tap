@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.2.0"
+plugin_version = "0.3.0"
 requires_tap = ">=0.7.0"  # the CARES dimension key is tap.cares (tap 0663242)
 slug = "aydlette_vdr"
 name = "Aydlette VDR"

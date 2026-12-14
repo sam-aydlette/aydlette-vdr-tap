@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Moves the plugin to TAP 0.7 and closes the gaps between the plugin and the paper that the 2026-12-12 review found.
+Requires TAP 0.7.0 or later, fedramp_20x_vdr 0.5.1, compliance_core 0.9.2 and computing_core 0.13.0. Breaking: the
+evaluations collector needs a run configuration naming a profile, every Search call passes `profile_id`, and migration
+`0005` replaces a disposition's `vex_version` and `vex_withdrawn` with a link to a VEX statement (upgrade notes below).
 
 - Impact follows the paper's new model (REQ-PAI-1, -3, -4, -6 to -8; T44, T48, T61, T62, T84 to T89). The initial score
   is the CVSS base score's severity band, moved down one band for each criticality tier below critical; PII or CUI makes
