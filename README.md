@@ -14,7 +14,8 @@ profile and writes nothing back.
 | `aydlette_vdr__observation` | One observer's latest answer for a component: is there a path from the internet (`internet-path`), or a flow from another component (`flow`); inside-out, outside-in or telemetry; when; on what evidence | the component (`OBSERVES_COMPONENT`) and, for a flow, its sender (`OBSERVES_SENDER`); both wildcards |
 | `aydlette_vdr__declared_flow` | A flow the owner declared and the data flags it carries, or why it is metadata only (REQ-PAI-5) | its two components (`FLOW_SOURCE`, `FLOW_TARGET`) |
 | `aydlette_vdr__finding_facts` | Scanner severity and access data, SSVC values and their source, fix state, deployed version, first evaluation | one finding (`DESCRIBES_FINDING`) |
-| `aydlette_vdr__disposition` | False positive, fully or partially mitigated (names a control), narrowing, deflection (tested), LEV override, vendor dependency, risk accepted, operational requirement; reason, decided_by, decided_on (all three needed before it is in force), review_by | the findings it covers (`DISPOSES_FINDING`) |
+| `aydlette_vdr__disposition` | False positive, fully or partially mitigated (names a control, counts once an observer or re-test confirms it), narrowing, deflection (tested), LEV override, vendor dependency, risk accepted, operational requirement; reason, decided_by, decided_on (all three needed before it is in force), review_by | the findings it covers (`DISPOSES_FINDING`) |
+| `aydlette_vdr__vex_statement` | A supplier's VEX statement, as an adapter reads it: the vulnerability, the product versions it covers, and its status; a false positive citing it holds only while it says `not_affected` for the deployed version | — (a disposition cites it by `vex_source` and `vex_statement_key`) |
 | `aydlette_vdr__check_record` | A governed record for a configuration check: its precondition (network, credential or account) and, for a check with no vector, a CVSS vector; decided by a named person and reviewed by a date | the check's vulnerability record, by `vuln_id` |
 | `aydlette_vdr__profile` | The governed choices: θ and its rationale, the combining table, the scale mapping, the severity fallback, the SSVC overlay | — |
 
@@ -40,7 +41,9 @@ Flows: an undeclared observed flow from a public component into an internal one 
 other undeclared flows are queued, and the receiver inherits the sender's data flags until someone decides (T47). A
 declared flow that carries a flag the receiver lacks, or states neither its contents nor a metadata reason, fails G5.
 Observers must have looked within `observer_freshness_hours` (at most 24): inside-out for every component, outside-in
-too for public-edge ones, or G7 fails. An observation dated after the evaluation instant is not fresh.
+too for public-edge ones, or G7 fails. An observation dated after the evaluation instant is not fresh. G7 also fails
+for every finding when the shared feeds are missing or stale: no advisory carries a prediction date, the newest is older
+than `feed_max_age_hours` (default 48), or no advisory was read against the KEV catalog (T52).
 
 ## The environmental vector
 
@@ -80,10 +83,10 @@ precondition.
 
 ## Searches
 
-* `aydlette-pain` (`fedramp_class` is required; `profile_id` defaults to `aydlette-starter`): one row per open finding,
+* `aydlette-pain` (`fedramp_class` and `profile_id` are required): one row per open finding,
   including configuration and DAST findings, which need no CVE. Each row gives the component and how the finding was
   resolved to it, IRV, LEV and PAIN with their bases, the values behind the rating (severity band, criticality tier,
-  initial score, agency scope), the dispositions and whether each is in force, the clock (start, due, accept-by, state), gates G1 to G5 and G7,
+  initial score, agency scope), the dispositions and whether each is in force, the clock (start, due, accept-by, state, evaluation window), gates G1 to G5 and G7,
   decision
   queue items, and the prediction feed.
 * `aydlette-reconcile`: one row per declared component: declared intent, what the observers saw, the Figure 6 cell, G4,
@@ -116,31 +119,35 @@ along with where the timeframes came from (REQ-RUL-2).
 One collector, `aydlette_vdr:vdr_evaluations`, puts this method on the same grid as VDR-max and other methods.
 fedramp_20x_vdr evaluates exposures: one finding on one component in one container under one owner, kept by its own
 `vdr_exposures` collector for every open finding that names a vulnerability. Run this collector after the observers and
-after `fedramp_20x_vdr:vdr_exposures`. It writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open
+after `fedramp_20x_vdr:vdr_exposures`. Its run configuration names the governed profile (`profile_id`, required). The
+operator sets it, for example in a boot record's `configurations`, and a run naming no profile on the grid fails. It writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open
 exposure of a finding the method rated:
 
-* `internet_reachable` and `likely_exploitable` are this method's IRV and LEV. Several CVEs on one finding combine to the
-  worst, and every exposure of one finding carries the finding's answer.
-* `pain` stays null: the method hands over no PAIN. Its rating and the bases of all three are in `rationale`, with the
-  governed profile and its digest. The profile is `aydlette-starter` unless `AYDLETTE_VDR_PROFILE` names another.
+* `internet_reachable`, `likely_exploitable` and `pain` are this method's IRV, LEV and PAIN. Several CVEs on one finding
+  combine to the worst, and every exposure of one finding carries the finding's answer. The bases of all three are in
+  `rationale`, with the governed profile and its digest.
 * `evaluator` is `aydlette_vdr`, the evaluator the plugin registers for the scheme.
 
 A rated finding with no open exposure gets no evaluation, and the run's summary counts them. A finding that names no
 vulnerability (a configuration check, a Security Hub control) has no exposure, so it is rated by the Searches and is not
 handed over.
 
-Other methods read a factor as the worst case unless its method backs it. This collector backs only one thing:
-`internet_reachable = false`, when the component is declared internal, Figure 6 finds it consistent, a fresh
+Other methods, and FedRAMP's report, read a factor as the worst case unless its method backs it. A backed value is
+presented as the provider's determination. This collector backs LEV for every evaluation, and PAIN when it is a level
+computed on backed reachability, by citing one basis node per finding (`compliance_evidence`, key
+`basis:<source>:<key>`) that holds the bases, the profile and its digest. It backs `internet_reachable = false` when
+the component is declared internal, Figure 6 finds it consistent, a fresh
 observation found no path, and G4, G5 and G7 pass. The evaluation cites its input for that factor (`CITES_INPUT`): an
 evidence node (`compliance_evidence`, source `aydlette_vdr`, key `reconcile:<component>`) that lists the observations.
 When reconciliation stops supporting it, the next run deletes that citation and the factor reads as the worst case again.
-LEV false, narrowing and deflection are recorded but not backed. The scheme is registered with
+Narrowing and deflection lower this method's IRV but are not handed over, and neither is a PAIN computed on them. The scheme is registered with
 `accepts_evidence=False`, so a person's evidence backs nothing on these evaluations.
 Any method that reads fedramp_20x_vdr evaluations can read these by `evaluation_scheme: aydlette`.
 
 ## Profiles
 
-One profile is seeded. Copy it under your own `profile_id` and govern it.
+One profile is seeded. Copy it under your own `profile_id`, govern it, and name it in the evaluations collector's run
+configuration and the Searches' `profile_id`.
 
 * `aydlette-starter`: the method's global defaults (the combining table that moves the severity band down one step
   for each criticality tier below critical, the scale table by agency count, the severity fallback to a band, no SSVC
@@ -164,7 +171,7 @@ A profile is refused (the Search fails) when θ or its rationale is missing, whe
 ## Not in v0.1
 
 * Observers themselves: the core reads observations; adapters make them (aydlette-vdr-aws-tap has inside-out and outside-in).
-* G6, the build side of G7 (stale scanner databases, missing feeds), signing, two-tier publication, run records, and the decision queue as a published product. These belong to
+* G6, the scanner-error side of G7, signing, two-tier publication, run records, and the decision queue as a published product. These belong to
   the pipeline.
 * Template inheritance (REQ-IRV-7) beyond what an adapter groups, third-party linked findings (REQ-TPR) and rating
   history (REQ-PAI-2).

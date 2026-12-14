@@ -22,6 +22,7 @@ from tap_plugin.aydlette_vdr.method.evaluate import (
     Disposition,
     Finding,
     evaluate,
+    feed_status,
 )
 
 LEVELS = ("N1", "N2", "N3", "N4", "N5")
@@ -44,7 +45,9 @@ def P(**over):  # noqa: N802
     return prof.validate({**BASE, **over}, LEVELS)
 
 
-def ev(finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=None, chain=None):
+def ev(
+    finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=None, chain=None, feed_gaps=(), window=None
+):
     return evaluate(
         finding or Finding("f", first_detected_at=NOW - timedelta(days=1)),
         list(decls),
@@ -56,6 +59,8 @@ def ev(finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=Non
         top_level="N5",
         check_record=check_record,
         chain=chain,
+        feed_gaps=feed_gaps,
+        evaluation_window_hours=window,
     )
 
 
@@ -398,7 +403,7 @@ def test_t86_a_false_positive_is_not_rated():
 # ------------------------------------------------------------------------------------------------- dispositions, clock
 @pytest.mark.spec("req-aydlette-vdr-dispositions-3", "req-aydlette-vdr-pain-1")
 def test_t15_t23_fully_mitigated_is_n0_never_a_false_positive():
-    e = ev(F(cvss_vector=NET), [D()], [disp("fully_mitigated", control_id="flag:feature-x")])
+    e = ev(F(cvss_vector=NET), [D()], [disp("fully_mitigated", control_id="flag:feature-x", tested=True)])
     assert e.pain == "N0" and not e.lev and e.group == "fully_mitigated" and e.due_at is None
 
 
@@ -428,10 +433,21 @@ def test_t16_past_review_by_is_absent_and_queued():
 
 @pytest.mark.spec("req-aydlette-vdr-dispositions-5")
 def test_t69_t70_vex_false_positive_needs_the_deployed_version_and_a_live_statement():
-    f = F(deployed_version="2.2")
-    assert ev(f, [D()], [disp("false_positive", vex_version="2.1")]).group == "open"
-    assert ev(f, [D()], [disp("false_positive", vex_version="2.2", vex_withdrawn=True)]).group == "open"
-    assert ev(f, [D()], [disp("false_positive", vex_version="2.2")]).group == "false_positive"
+    from tap_plugin.aydlette_vdr.method.evaluate import VexStatement
+
+    f = F(deployed_version="2.2", vuln_id="CVE-1")
+
+    def fp(statement):
+        return ev(f, [D()], [disp("false_positive", vex_ref="vendor:s1", vex=statement)])
+
+    holds = VexStatement("vendor:s1", "not_affected", ("2.1", "2.2"), "CVE-1")
+    assert fp(holds).group == "false_positive"
+    assert fp(VexStatement("vendor:s1", "not_affected", ("2.1",), "CVE-1")).group == "open"  # T69: not this version
+    assert fp(VexStatement("vendor:s1", "affected", ("2.2",), "CVE-1")).group == "open"  # T70: changed
+    assert fp(None).group == "open"  # T70: withdrawn, the statement is gone from the grid
+    assert fp(VexStatement("vendor:s1", "not_affected", ("2.2",), "CVE-2")).group == "open"  # another vulnerability
+    gone = fp(None).dispositions[0]
+    assert not gone["in_force"] and "not on the grid" in gone["state"], gone
 
 
 @pytest.mark.spec("req-aydlette-vdr-gates-1")
@@ -455,8 +471,10 @@ def test_t14_past_max_overdue_is_reported_accepted():
 @pytest.mark.spec("req-aydlette-vdr-clock-2")
 def test_t34_verified_mitigation_starts_a_new_clock_first_evaluation_unchanged():
     start = NOW - timedelta(days=10)
-    e = ev(F(cvss_vector=NET, first_evaluated_at=start), [D()],
-           [disp("mitigated", control_id="waf-1", pain_after="N2", decided_on=TODAY - timedelta(days=2))])  # fmt: skip
+    confirmed = disp(
+        "mitigated", control_id="waf-1", pain_after="N2", decided_on=TODAY - timedelta(days=2), tested=True
+    )
+    e = ev(F(cvss_vector=NET, first_evaluated_at=start), [D()], [confirmed])
     assert (
         e.pain == "N2"
         and e.clock_basis == "verified mitigation"
@@ -562,3 +580,63 @@ def test_a_change_to_the_defaults_changes_the_digest(monkeypatch):
     monkeypatch.setitem(prof.GLOBAL_DEFAULTS, "scale", raised)
     assert prof.digest(document) == document_only  # the document alone cannot see the change
     assert prof.digest(prof.merged(document)) != before
+
+
+@pytest.mark.spec("req-aydlette-vdr-clock-8")
+def test_a_finding_with_no_detection_time_gets_its_clock_from_this_evaluation():
+    e = ev(Finding("f", cvss_vector=NET, cvss_score=8.0), [D()])  # N4 lev_irv: 96 h
+    assert e.clock_start == NOW and e.first_evaluated_at == NOW and e.due_at == NOW + timedelta(hours=96)
+    assert e.clock_basis.startswith("first evaluation (this one")
+
+
+@pytest.mark.spec("req-aydlette-vdr-clock-8")
+def test_the_clock_starts_at_the_earlier_of_detection_and_the_first_evaluation():
+    detected, evaluated = NOW - timedelta(days=3), NOW - timedelta(days=1)
+    late = ev(F(first_detected_at=detected, first_evaluated_at=evaluated), [D()])
+    assert late.clock_start == detected and late.first_evaluated_at == evaluated  # an evaluation never extends it
+    early = ev(F(first_detected_at=evaluated, first_evaluated_at=detected), [D()])
+    assert early.clock_start == detected and early.clock_basis == "first evaluation"
+
+
+@pytest.mark.spec("req-aydlette-vdr-dispositions-13")
+@pytest.mark.parametrize("kind", ["fully_mitigated", "mitigated"])
+def test_an_unconfirmed_mitigation_lowers_nothing_and_starts_no_clock(kind):
+    start = NOW - timedelta(days=10)
+    unconfirmed = disp(kind, control_id="waf-1", pain_after="N2", decided_on=TODAY - timedelta(days=2))
+    e = ev(F(cvss_vector=NET, first_evaluated_at=start), [D()], [unconfirmed])
+    unmitigated = ev(F(cvss_vector=NET, first_evaluated_at=start), [D()])
+    assert not e.dispositions[0]["in_force"] and e.group == "open" and e.pain == unmitigated.pain
+    assert e.clock_start == start and e.clock_basis != "verified mitigation"
+    assert [q["kind"] for q in e.queue] == ["mitigation-unverified"] and "waf-1" in e.queue[0]["why"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-gates-7")
+def test_t52_a_stale_or_missing_feed_fails_g7_for_every_finding():
+    gaps = ("prediction feed stale: newest date 2026-11-01, older than 48 h",)
+    for decl in (D(), D(intent="internal")):
+        assert ev(F(), [decl], feed_gaps=gaps).gates["G7"]
+    assert not ev(F(), [D()]).gates["G7"]  # fresh observations, current feeds
+
+
+@pytest.mark.spec("req-aydlette-vdr-gates-7")
+def test_feed_status_reads_the_newest_date_and_the_kev_catalog():
+    fresh, stale = TODAY - timedelta(days=1), TODAY - timedelta(days=5)
+    gaps, block = feed_status([(stale, False, "2026.11.01"), (fresh, None, None)], NOW, 48)
+    assert gaps == () and block["prediction_newest"] == fresh.isoformat()
+    assert block["kev_catalog_versions"] == ["2026.11.01"]
+    gaps, _ = feed_status([(stale, False, "v")], NOW, 48)
+    assert gaps and gaps[0].startswith("prediction feed stale")
+    gaps, block = feed_status([(None, None, None)], NOW, 48)
+    assert [g.split(":")[0] for g in gaps] == ["prediction feed missing", "KEV catalog not read"]
+    assert block["kev_catalog_versions"] == ["not recorded"]
+    assert feed_status([], NOW, 48)[0] == ()  # no advisory needs no feed
+
+
+@pytest.mark.spec("req-aydlette-vdr-rules-4")
+def test_an_evaluation_after_the_window_is_published_late_and_moves_no_deadline():
+    on_time = ev(F(first_detected_at=NOW - timedelta(hours=100)), [D()], window=120)
+    late = ev(F(first_detected_at=NOW - timedelta(hours=130)), [D()], window=120)
+    assert on_time.evaluation_window["late"] is False and late.evaluation_window["late"] is True
+    assert late.clock_start == NOW - timedelta(hours=130)  # the deadline still counts from detection
+    assert ev(Finding("f"), [D()], window=120).evaluation_window["late"] is False
+    assert ev(F(), [D()]).evaluation_window["late"] is None  # no class, no window read

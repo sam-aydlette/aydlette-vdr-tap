@@ -82,6 +82,7 @@ The method never carries a FedRAMP number in code. Timeframes, the maximum overd
 | req-aydlette-vdr-rules-1 | A new rules level fails until mapped | Implemented | T19: The pinned rules add a level to the impact scale; the profile is refused until its mapping covers it. | `test_t19_a_new_rules_level_fails_until_the_mapping_covers_it` |
 | req-aydlette-vdr-rules-2 | Timeframes read from rule rows | Implemented | REQ-RUL-1: Every due date comes from `deadline_hours` and every accept-by from `acceptance_hours`; no timeframe constant exists in the plugin. | `test_due_dates_come_from_the_seeded_rule_rows` (grid) |
 | req-aydlette-vdr-rules-3 | Outputs record the rules | In Development | REQ-RUL-2: Every Search output carries the `rules` block (source, row count, read date, URLs). | Built in `rules_block`; needs a grid test. |
+| req-aydlette-vdr-rules-4 | The evaluation window is read from the rules | Implemented | REQ-RUL-1: "evaluation windows … MUST be read from the machine-readable rules". With a class, each finding publishes the VER-TFR-EVU window from `evaluation_hours` and whether its first evaluation came after it. A late evaluation moves no deadline, which counts from detection. | `test_an_evaluation_after_the_window_is_published_late_and_moves_no_deadline`, `test_the_evaluation_window_comes_from_the_seeded_rule_rows` (grid) |
 
 ### One Finding Stream
 ----
@@ -219,6 +220,7 @@ A finding resolves to a component by the grid's own edges (`CARRIES_COMPLIANCE_F
 | req-aydlette-vdr-irv-5 | Deflection counts only when tested | Implemented | REQ-IRV-5: A deflection lowers IRV only when an outside-in triggering-payload test verified it. | `test_deflection_counts_only_when_tested` |
 | req-aydlette-vdr-irv-6 | More exposure is a significant change | Backlog | T41: A change moving a component from internal to public-edge records a significant-change evaluation (REQ-IRV-10). | Needs declaration history. |
 | req-aydlette-vdr-irv-7 | Re-evaluate on change events | Backlog | REQ-IRV-12: The inside-out observer re-evaluates on cloud change events, with the sweep as backstop. | SHOULD. The adapters run on a schedule today. |
+| req-aydlette-vdr-irv-8 | One finding per component, grouped | Implemented | REQ-IRV-6 and the resolution section: "A scanner result that matches several components becomes one finding per component. The findings are grouped, as VER-EVA-GRV allows, and the group is evaluated at its most exposed member." Each member gets its own row naming the group; the bridge backs the group's unreachability only when every member's reconciliation backs it. | `test_a_finding_on_two_components_is_one_finding_per_component_evaluated_at_the_most_exposed` (grid), `test_a_group_is_backed_only_when_every_member_is` |
 
 ### Likely Exploitability
 ----
@@ -362,7 +364,7 @@ RID: `req-aydlette-vdr-clock`
 
 Status: `In Development`
 
-The clock starts at the first evaluation (or detection, when evaluated in the same pass) and carries forward. A verified mitigation that changes the rating starts a new clock; any other change selects a new timeframe from the same start. The maximum overdue period counts from the first evaluation and never resets; past it, a finding is reported as accepted. A KEV due date caps the deadline.
+The clock starts at the earlier of detection and the first evaluation, and carries forward; the evaluations collector records the first evaluation once. A verified mitigation that changes the rating starts a new clock; any other change selects a new timeframe from the same start. The maximum overdue period counts from the first evaluation and never resets; past it, a finding is reported as accepted. A KEV due date caps the deadline.
 
 #### From the paper
 
@@ -372,7 +374,7 @@ The clock starts at the first evaluation (or detection, when evaluated in the sa
 
 #### Implementation
 
-`method/evaluate.py` (the clock block in `evaluate`).
+`method/evaluate.py` (the clock block in `evaluate`); `vdr_bridge.py` and the evaluations collector record the first evaluation as a `finding_facts` node of source `aydlette_vdr` and date each evaluation by it; `searches/pain.py` merges a finding's facts nodes (`merge_facts`).
 
 #### Acceptance Criteria
 
@@ -384,6 +386,8 @@ The clock starts at the first evaluation (or detection, when evaluated in the sa
 | req-aydlette-vdr-clock-4 | Successive mitigations cannot pass the limit | In Development | T36: Successive mitigations that move the deadline past the overdue limit from first evaluation are reported accepted when the limit ends. | Built (accept-by is fixed to first evaluation); needs a test. |
 | req-aydlette-vdr-clock-5 | A KEV due date caps the deadline | Implemented | REQ-DLN-1:  | `test_kev_due_date_caps_the_deadline` |
 | req-aydlette-vdr-clock-6 | Likely overdue is reported | In Development | REQ-DLN-2: A finding inside the governed margin before its deadline is reported likely overdue. | Built (`likely_overdue_margin_hours`); needs a test. |
+| req-aydlette-vdr-clock-7 | The first evaluation is recorded once | Implemented | REQ-DLN-1: "The first detection and first evaluation times MUST carry forward across builds." The evaluations collector records a finding's first evaluation the first time it rates it and never rewrites it, and every evaluation it writes is dated by that time (never before the exposure last opened), not by the run. | `test_the_first_evaluation_is_recorded_once_and_carried_into_evaluated_at`, `test_an_exposure_opened_after_the_first_evaluation_is_evaluated_from_its_opening`, `test_a_second_run_keeps_the_first_evaluation_and_the_evaluation_time`, `test_several_facts_nodes_merge_with_the_earliest_first_evaluation` |
+| req-aydlette-vdr-clock-8 | Every finding has a clock | Implemented | The clock section: the clock starts at "the first evaluation", and an evaluation "can start the clock at detection. That is never later than the true evaluation time, so it never extends a deadline." The clock starts at the earlier of detection and the first evaluation; with neither recorded, this evaluation is the first. | `test_a_finding_with_no_detection_time_gets_its_clock_from_this_evaluation`, `test_the_clock_starts_at_the_earlier_of_detection_and_the_first_evaluation` |
 
 ### Dispositions
 ----
@@ -417,7 +421,7 @@ A disposition records what a person decided about a finding: false positive, ful
 | req-aydlette-vdr-dispositions-2 | Past review_by is absent and queued | Implemented | T16: Disposition with review_by in the past. Then: Treated as absent. Queued for review. | `test_t16_past_review_by_is_absent_and_queued` |
 | req-aydlette-vdr-dispositions-3 | A runtime-flag mitigation is never a false positive | Implemented | T23: A feature disabled by a runtime flag is fully mitigated with the flag as its control, never a false positive. | `test_t15_t23_fully_mitigated_is_n0_never_a_false_positive` |
 | req-aydlette-vdr-dispositions-4 | A mitigation needs a control | Implemented | REQ-MIT-1: A mitigation that names no control is not in force. | `test_mitigation_without_a_control_is_not_in_force` |
-| req-aydlette-vdr-dispositions-5 | VEX needs the deployed version and a live statement | Implemented | T69, T70: A VEX false positive for another version, or from a withdrawn statement, is not in force. | `test_t69_t70_vex_false_positive_needs_the_deployed_version_and_a_live_statement` |
+| req-aydlette-vdr-dispositions-5 | VEX needs the deployed version and a live statement | Implemented | T69, T70, REQ-DSP-5: A false positive that cites a VEX statement (`vex_source`, `vex_statement_key`) reads the statement from the grid on every build (`aydlette_vdr__vex_statement`, supplied by an adapter). It is not in force when the statement is gone, says anything but `not_affected`, is about another vulnerability, or does not cover the deployed version. | `test_t69_t70_vex_false_positive_needs_the_deployed_version_and_a_live_statement`, `test_a_vex_false_positive_follows_its_statement_on_the_grid` (grid) |
 | req-aydlette-vdr-dispositions-6 | A build-stage-only package is a false positive | Proposed | T22: A vulnerable package present only in a build stage is recorded as a false positive. | A person records it; the method accepts the record. No check that the package is absent at runtime. |
 | req-aydlette-vdr-dispositions-7 | A changed control voids its mitigations | Backlog | T24: A change to a control named by a mitigation voids it in the same build; the finding returns to its prior evaluation and clock. | REQ-MIT-2. Needs control change detection. |
 | req-aydlette-vdr-dispositions-8 | A failed re-test voids its mitigations | Backlog | T25: An outside-in re-test showing the control no longer blocks the payload voids the mitigation. | REQ-MIT-2. |
@@ -425,6 +429,7 @@ A disposition records what a person decided about a finding: false positive, ful
 | req-aydlette-vdr-dispositions-10 | Fix state is retained | In Development | REQ-VD-1: Scanner fix state and fixed versions are kept on each finding. | `finding_facts.fix_state` holds the state; fixed versions are not modeled. |
 | req-aydlette-vdr-dispositions-11 | A disposition names why, who and when | Implemented | REQ-DSP-1, REQ-LEV-4: A disposition of any kind without its reason, decided_by or decided_on is published with the missing fields as not recorded, is not in force, and is queued as incomplete. | `test_a_disposition_missing_who_when_or_why_is_not_in_force`, `test_an_override_with_only_review_by_leaves_the_finding_lev` |
 | req-aydlette-vdr-dispositions-12 | A decision dated after today is not in force | Implemented | REQ-DSP-1: A disposition whose decided_on is after the evaluation date has not been made yet: it is not in force, does not move the clock, and is queued as incomplete. | `test_a_decision_dated_after_today_is_not_in_force` |
+| req-aydlette-vdr-dispositions-13 | A mitigation counts once its control is confirmed | Implemented | The clock section counts a mitigation "when its record names a control by inventory identifier, an observer or re-test confirms the control works, and the evaluation changes." A full or partial mitigation without that confirmation (`tested`) is published, queued (`mitigation-unverified`) and not in force: it lowers no rating and starts no clock. | `test_an_unconfirmed_mitigation_lowers_nothing_and_starts_no_clock` |
 
 ### Gates
 ----
@@ -432,7 +437,7 @@ RID: `req-aydlette-vdr-gates`
 
 Status: `In Development`
 
-Every evaluated finding carries G1 (KEV past due), G2 (top-rated, reachable, likely exploitable, undecided), G3 (past its timeframe), G4 (undeclared exposure), G5 (missing or contradicting declarations) and G7 (missing or stale observations). The summary Search aggregates them. G6 (build integrity) and the build side of G7 (stale scanner databases) are the publication pipeline's, and every output lists them as not evaluated. Gate modes, team-scoped blocking and planted-condition drills are not built.
+Every evaluated finding carries G1 (KEV past due), G2 (top-rated, reachable, likely exploitable, undecided), G3 (past its timeframe), G4 (undeclared exposure), G5 (missing or contradicting declarations) and G7 (missing or stale observations, or a missing or stale shared feed, which fails G7 for every finding). The summary Search aggregates them. G6 (build integrity) and the scanner-error side of G7 are the publication pipeline's, and every output lists them as not evaluated. Gate modes, team-scoped blocking and planted-condition drills are not built.
 
 #### From the paper
 
@@ -456,7 +461,7 @@ Every evaluated finding carries G1 (KEV past due), G2 (top-rated, reachable, lik
 | req-aydlette-vdr-gates-4 | Integrity failure blocks publication | Backlog | T17, T20: An output built from one inventory while another is published fails G6; nothing new is published and a status record names the failure. | G6 belongs to the publication pipeline, not this plugin. |
 | req-aydlette-vdr-gates-5 | Detect-and-recover publishes the recovery | Backlog | T21: A gate in detect-and-recover mode lets the build proceed and publishes the finding, a queue item and its recovery clock. | Gate modes are not modeled (REQ-GAT-4). |
 | req-aydlette-vdr-gates-6 | Gates block only the owning team | Backlog | T51: G4 fails for a component owned by team A. Then: Team A’s deploys are held. Team B deploys. | No team ownership is modeled (REQ-GAT-3). |
-| req-aydlette-vdr-gates-7 | A stale vulnerability database fails G7 for all | Backlog | T52: The shared vulnerability database is stale. Then: G7 fails for every team. | The build side of G7 is the pipeline's. |
+| req-aydlette-vdr-gates-7 | A stale vulnerability database fails G7 for all | Implemented | T52: The shared vulnerability database is stale. Then: G7 fails for every team. The prediction feed is stale when the newest prediction date among the advisories open findings concern is older than the governed `feed_max_age_hours` (default 48), and missing when none carries one; a KEV catalog none of them was read from is missing too. Every output publishes the feeds block. | `test_t52_a_stale_or_missing_feed_fails_g7_for_every_finding`, `test_feed_status_reads_the_newest_date_and_the_kev_catalog` |
 | req-aydlette-vdr-gates-8 | A mode change needs a decision record | Backlog | T53: A gate’s configured mode changes with no decision record. Then: The build fails. | REQ-GAT-4. |
 | req-aydlette-vdr-gates-9 | A planted condition appears within one cycle | Proposed | T72: A security group opened by hand on a test component appears as a finding or a G4 failure within one scheduled cycle; the change and cleanup are logged. | A live drill (REQ-GAT-5), run with the assessor, not a unit test. |
 
@@ -486,6 +491,7 @@ A profile (`aydlette_vdr__profile`) holds every governed choice: θ and its rati
 | req-aydlette-vdr-governance-3 | The profile digest is stable | Implemented | REQ-GOV-1: The same profile always yields the same digest, which every output records. | `test_profile_digest_is_stable` |
 | req-aydlette-vdr-governance-4 | Signed conformance results | Backlog | T67: An output names its profile version and carries the signed results of that version's conformance tests; a consumer flags a failed test. | REQ-GOV-2. |
 | req-aydlette-vdr-governance-5 | The digest covers the defaults that ran | Implemented | REQ-GOV-1: The published sha256 is taken over the profile merged with the global defaults, so a change to a default changes the digest even when the profile document does not change. | `test_a_change_to_the_defaults_changes_the_digest` |
+| req-aydlette-vdr-governance-6 | The profile is a governed setting | Implemented | REQ-GOV-1: the evaluations collector takes its profile from its run configuration (`profile_id`, required), which the operator sets in a boot record, the editor or the API, so TAP versions and audits it and each offering can have its own; the plugin seeds none. Every Search requires `profile_id` too. A run naming a profile not on the grid fails. | `test_the_profile_is_a_required_setting_and_an_unknown_one_fails_the_run` (grid) |
 
 ### Publication And The Queue
 ----
@@ -517,6 +523,7 @@ Every row carries its decision-queue items (kind, subject, opening time, why a p
 | req-aydlette-vdr-publication-2 | The public tier withholds open IRV and LEV | In Development | T26: The summary counts open findings that are both IRV and LEV, which the public tier must neither list nor count. | The count is built (`public_tier_withheld`); the tiers themselves are the pipeline's. |
 | req-aydlette-vdr-publication-3 | A missed run is published | Backlog | T73: A scheduled run does not start. Then: A missed run is published for its slot. The history does not show a clean day. | REQ-PUB-5: the pipeline's run history. |
 | req-aydlette-vdr-publication-4 | Assessor text matches its signed record | Backlog | T74: The text of an assessor finding in an output differs from the assessor’s signed record. Then: The build fails. | REQ-ASR-1: the pipeline's assessor input port. |
+| req-aydlette-vdr-publication-5 | A run records what it evaluated with | Implemented | REQ-PUB-5: the evaluations collector's report carries a run record: the profile (id, version, digest), the rules rows and when they were read, the feeds block, and how many findings and rows it rated. TAP's job record holds the run id, start and end, conclusion, and the plugin's release, commit and source hash. | `test_a_run_records_the_profile_rules_feeds_and_counts_it_evaluated_with` (grid). A run that fails before it evaluates (no governed profile) has only TAP's record, with its error. |
 
 ### Third-Party Resources
 ----
@@ -571,7 +578,7 @@ RID: `req-aydlette-vdr-bridge`
 
 Status: `Implemented`
 
-The `vdr_evaluations` collector writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open exposure of a rated finding, so other methods on the grid can read this method's results. An exposure is fedramp_20x_vdr's unit: one finding on one component in one container under one owner, kept by its `vdr_exposures` collector for open findings that name a vulnerability. A rated finding with no open exposure gets no evaluation and is counted. The plugin registers the scheme with evaluator `aydlette_vdr` and `accepts_evidence=False`. `pain` stays null (the method hands over none); the rating, every basis and the governed profile are in `rationale`. Only `internet_reachable = false` is backed, by a `CITES_INPUT` edge to an evidence node, and only when reconciliation supports it: declared internal, a consistent Figure 6 cell, a fresh observation with no path, and G4, G5 and G7 passing. LEV false and dispositions are recorded but never backed. A backing is withdrawn when it stops holding: an evaluation written without it deletes the citation an earlier run left.
+The `vdr_evaluations` collector writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open exposure of a rated finding, so other methods on the grid can read this method's results. An exposure is fedramp_20x_vdr's unit: one finding on one component in one container under one owner, kept by its `vdr_exposures` collector for open findings that name a vulnerability. A rated finding with no open exposure gets no evaluation and is counted. The plugin registers the scheme with evaluator `aydlette_vdr` and `accepts_evidence=False`. Each evaluation carries IRV, LEV and PAIN, and every basis and the governed profile are in `rationale`. FedRAMP's report counts a backed value as the provider's determination. LEV is always backed, and PAIN when it is a level computed on backed reachability, by a `CITES_INPUT` edge to one basis node per finding. `internet_reachable = false` is backed by a citation of the component's reconciliation evidence, only when reconciliation supports it: declared internal, a consistent Figure 6 cell, a fresh observation with no path, and G4, G5 and G7 passing. A narrowing or deflection lowers this method's IRV but is not handed over, and neither is a PAIN computed on it. A backing is withdrawn when it stops holding: an evaluation written without it deletes the citation an earlier run left.
 
 #### Implementation
 
@@ -583,11 +590,12 @@ The `vdr_evaluations` collector writes one `fedramp_20x_vdr__vdr_evaluation` of 
 | --- | --- | :---: | --- | --- |
 | req-aydlette-vdr-bridge-1 | Reconciled internal backs unreachable | Implemented |  | `test_reconciled_internal_component_backs_unreachable_with_evidence` |
 | req-aydlette-vdr-bridge-2 | Nothing is backed without clean reconciliation | Implemented |  | `test_nothing_is_backed_without_clean_reconciliation` |
-| req-aydlette-vdr-bridge-3 | Dispositions and LEV are never backed | Implemented |  | `test_dispositions_and_lev_are_recorded_but_never_backed` |
+| req-aydlette-vdr-bridge-3 | A disposition is not handed over | Implemented | A deflection lowers this method's IRV, and the PAIN computed on it, but neither is backed; LEV is. | `test_a_disposition_lowers_reachability_and_pain_here_but_is_not_handed_over` |
 | req-aydlette-vdr-bridge-4 | Several CVEs combine to the worst | Implemented |  | `test_several_cves_on_one_finding_combine_to_the_worst` |
 | req-aydlette-vdr-bridge-5 | One evidence node per component | Implemented |  | `test_one_evidence_node_per_component` |
 | req-aydlette-vdr-bridge-6 | One evaluation per open exposure | Implemented | A finding with two open exposures gets two evaluations with the finding's answer; a rated finding with none gets no evaluation and is counted. | `test_one_evaluation_per_open_exposure_and_none_without_one` |
 | req-aydlette-vdr-bridge-7 | A backing that stops holding is withdrawn | Implemented | An evaluation written unbacked deletes its citation of the component's evidence node, so `backed_factors` stops reading the factor as false on the next run, and reads it as false again once reconciliation supports it. | `test_an_evaluation_written_unbacked_withdraws_an_earlier_citation`; `test_a_backing_that_stops_holding_is_withdrawn_on_the_next_run` (grid) |
+| req-aydlette-vdr-bridge-8 | PAIN and LEV are handed over with their basis | Implemented | REQ-PUB-3: FedRAMP's report shows the provider's determination where it has a recorded basis. Each evaluation stores the method's PAIN level and cites the finding's basis node (each CVE's IRV, LEV and PAIN bases, the profile and its digest) for `likely_exploitable`, and for `pain` when the finding is reachable or its unreachability is backed. A finding not rated stores no PAIN. | `test_pain_and_lev_are_handed_over_with_the_findings_basis` |
 
 ### Coverage
 ----
@@ -639,7 +647,7 @@ The scanner grid fixture (`tests/scanner_grid.py`) does the same with findings s
 | req-aydlette-vdr-grid-4 | The overlay reads Vulnrichment | Implemented | With the SSVC overlay on, the record's SSVC is read for LEV and never changes the severity band; KEV still decides first. | `test_the_overlay_reads_vulnrichment_and_is_named` |
 | req-aydlette-vdr-grid-5 | Reconciliation on the grid | Implemented | Declared components reconcile with their observations; an undeclared carrier is not a reconciled component. | `test_reconciliation_on_the_grid` |
 | req-aydlette-vdr-grid-6 | Coverage counts what the feeds hold | Implemented | The advisory and check rows count the enriched records, and missing items are named. | `test_coverage_counts_what_the_feeds_hold` |
-| req-aydlette-vdr-grid-7 | The bridge backs only reconciled unreachability | Implemented | The evaluations import into fedramp_20x_vdr against the exposures its reach implies; `backed_factors` reads internet_reachable = false only where reconciliation backs it, and never backs LEV or PAIN. A finding that names no vulnerability has no exposure and no evaluation. | `test_the_bridge_backs_only_reconciled_unreachability` |
+| req-aydlette-vdr-grid-7 | The bridge backs reconciled unreachability, LEV and PAIN on backed reachability | Implemented | The evaluations import into fedramp_20x_vdr against the exposures its reach implies; `backed_factors` reads internet_reachable = false only where reconciliation backs it, LEV for every finding, and PAIN for findings reachable or with backed unreachability. A finding that names no vulnerability has no exposure and no evaluation. | `test_the_bridge_backs_only_reconciled_unreachability` |
 | req-aydlette-vdr-grid-8 | With nothing backed the floor decides | Implemented | CVE-2019-9514 (HTTP/2 Reset Flood), enriched by vuln_mosaic onto a reachable component with no authenticated-ingress answer, or with one that found an unauthenticated route, is LEV by the FRD-LEV floor, and its environmental vector is the Base vector. | `test_with_nothing_backed_the_floor_decides_the_reset_flood`, `test_an_unauthenticated_route_backs_nothing` (grid) |
 | req-aydlette-vdr-grid-9 | Authenticated ingress on the grid | Implemented | The same finding with an observation that every route requires authentication takes Modified Privileges Required Low, and its illustrative prediction below θ makes it NLEV; the reconciliation Search shows the backing. | `test_authenticated_ingress_lowers_privileges_and_the_prediction_decides` (grid) |
 | req-aydlette-vdr-grid-10 | Every open scanner detection is rated | Implemented | Simulated Tenable and Qualys output on a grid: each open detection is one rated row per CVE, with its clock started at the scanner's first-seen time; informational results are not findings; a result in Tenable's mitigated database and a Qualys detection with status Fixed are resolved and not rated. | `test_every_open_detection_from_both_scanners_is_rated_and_nothing_else` (grid) |
@@ -654,10 +662,10 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 
 | Appendix B tests | Count |
 | --- | ---: |
-| Implemented | 61 |
+| Implemented | 62 |
 | In Development | 2 |
 | Proposed | 3 |
-| Backlog | 23 |
+| Backlog | 22 |
 | Total | 89 |
 
 | Test | Acceptance criteria |
@@ -713,7 +721,7 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 | T49 | req-aydlette-vdr-lev-8 (Backlog) |
 | T50 | req-aydlette-vdr-lev-9 (Backlog) |
 | T51 | req-aydlette-vdr-gates-6 (Backlog) |
-| T52 | req-aydlette-vdr-gates-7 (Backlog) |
+| T52 | req-aydlette-vdr-gates-7 (Implemented) |
 | T53 | req-aydlette-vdr-gates-8 (Backlog) |
 | T54 | req-aydlette-vdr-declarations-4 (Implemented) |
 | T55 | req-aydlette-vdr-lev-10 (Implemented) |

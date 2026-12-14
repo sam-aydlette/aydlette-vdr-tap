@@ -22,11 +22,12 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
 from tap_plugin.compliance_core.models.compliance_vulnerability import ComplianceVulnerability
-from tap_plugin.fedramp_20x_vdr.deadlines import acceptance_hours, deadline_hours
+from tap_plugin.fedramp_20x_vdr.deadlines import acceptance_hours, deadline_hours, evaluation_hours
 from tap_plugin.fedramp_20x_vdr.levels import LEVELS
 from tap_plugin.fedramp_20x_vdr.models.vdr_timeframe import VdrTimeframe
 from tap_plugin.fedramp_20x_vdr.searches.reach import reach_rows
@@ -38,7 +39,16 @@ from ..method import evaluate as m
 from ..method import profile as prof
 from ..method import reconcile as rc
 from ..method.coverage import is_advisory
-from ..models import CheckRecord, ComponentDeclaration, DeclaredFlow, Disposition, FindingFacts, Observation, Profile
+from ..models import (
+    CheckRecord,
+    ComponentDeclaration,
+    DeclaredFlow,
+    Disposition,
+    FindingFacts,
+    Observation,
+    Profile,
+    VexStatement,
+)
 from .schema import INPUT_SCHEMA, RECONCILE_INPUT_SCHEMA
 
 CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
@@ -72,6 +82,8 @@ def _inputs(inputs: dict[str, Any], schema: dict[str, Any] = INPUT_SCHEMA) -> di
     p.update({k: v for k, v in inputs.items() if v is not None})
     if "fedramp_class" in schema["required"] and p.get("fedramp_class") not in ("a", "b", "c", "d"):
         raise ValueError("fedramp_class is required: one of a, b, c, d")
+    if "profile_id" in schema["required"] and not p.get("profile_id"):
+        raise ValueError("profile_id is required: the governed profile to evaluate with (REQ-GOV-1, T18)")
     return p
 
 
@@ -131,13 +143,52 @@ def _declaration(row: ComponentDeclaration, target: str) -> m.Declaration:
     )
 
 
-def _disposition(row: Disposition) -> m.Disposition:
+def _disposition(row: Disposition, statements: dict[tuple[str, str], m.VexStatement]) -> m.Disposition:
+    cites = row.vex_source or row.vex_statement_key  # half a reference cites a statement no one can find: void
     return m.Disposition(
         disposition_id=f"{row.source}:{row.disposition_key}", kind=row.kind, reason=row.reason,
         decided_by=row.decided_by, decided_on=row.decided_on, review_by=row.review_by, control_id=row.control_id,
-        tested=bool(row.tested), pain_after=row.pain_after, vex_version=row.vex_version,
-        vex_withdrawn=bool(row.vex_withdrawn),
+        tested=bool(row.tested), pain_after=row.pain_after,
+        vex_ref=f"{row.vex_source}:{row.vex_statement_key}" if cites else None,
+        vex=statements.get((row.vex_source or "", row.vex_statement_key or "")) if cites else None,
     )  # fmt: skip
+
+
+def _vex_statements(*, db_alias: str) -> dict[tuple[str, str], m.VexStatement]:
+    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, VexStatement, db_alias=db_alias)
+    return {
+        (r.source, r.statement_key): m.VexStatement(
+            statement_id=f"{r.source}:{r.statement_key}", status=r.status,
+            versions=tuple(str(v) for v in (r.versions or [])), vuln_id=r.vuln_id,
+        )
+        for r in rel
+    }  # fmt: skip
+
+
+#: The facts fields the method reads. A finding may have several facts nodes: a scanner's, and the one this plugin's
+#: evaluations collector writes to record the first evaluation.
+FACT_FIELDS = (
+    "scanner_severity", "access_network", "access_privileges", "access_user_interaction", "exploitation_observed",
+    "ssvc_exploitation", "ssvc_automatable", "ssvc_technical_impact", "ssvc_source", "ssvc_recorded_at", "fix_state",
+    "deployed_version", "first_evaluated_at", "non_machine", "prediction_model",
+)  # fmt: skip
+
+
+def merge_facts(rows: list[Any]) -> SimpleNamespace:
+    """One finding's facts from all its facts nodes, in a stable order (by source, then key). Each field takes the first
+    recorded value, with three exceptions: the first evaluation is the earliest recorded (REQ-DLN-1), and exploitation
+    seen or a non-machine finding counts if any node says so."""
+    ordered = sorted(rows, key=lambda r: (str(r.source), str(r.facts_key)))
+    merged: dict[str, Any] = {}
+    for name in FACT_FIELDS:
+        values = [getattr(r, name) for r in ordered if getattr(r, name) is not None]
+        if name == "first_evaluated_at":
+            merged[name] = min(values) if values else None
+        elif name in ("exploitation_observed", "non_machine"):
+            merged[name] = any(values)
+        else:
+            merged[name] = values[0] if values else None
+    return SimpleNamespace(**merged)
 
 
 def _check_records(*, db_alias: str) -> dict[str, tuple[m.CheckRecord, str]]:
@@ -217,7 +268,7 @@ def evaluate_rows(
 
     `deadlines=False` evaluates without a FedRAMP class: IRV, LEV and PAIN do not depend on it, the clock does, so every
     row then has no due date. `states_sink`, when given, receives each component's reconciliation state."""
-    p = _inputs(inputs or {}, INPUT_SCHEMA if deadlines else {**INPUT_SCHEMA, "required": []})
+    p = _inputs(inputs or {}, INPUT_SCHEMA if deadlines else {**INPUT_SCHEMA, "required": ["profile_id"]})
     now = _as_of(p.get("now"))
     profile, profile_block = load_profile(p["profile_id"], db_alias=db_alias)
     scope = read_scope.DEFAULT_SCOPE
@@ -273,20 +324,31 @@ def evaluate_rows(
                 )
 
     facts_rows = read_scope.node_relation(scope, FindingFacts, db_alias=db_alias)
-    facts_of: dict[str, FindingFacts] = {}
     fact_ids = {str(r.entity_id): r for r in facts_rows}
+    facts_by_finding: dict[str, list[FindingFacts]] = defaultdict(list)
     for fa, f in _pairs(DESCRIBES, db_alias=db_alias, to_entity_id__in=ids):
         if fa in fact_ids:
-            facts_of[f] = fact_ids[fa]
+            facts_by_finding[f].append(fact_ids[fa])
+    facts_of = {f: merge_facts(rows) for f, rows in facts_by_finding.items()}
 
     disp_rows = {str(r.entity_id): r for r in read_scope.node_relation(scope, Disposition, db_alias=db_alias)}
+    statements = _vex_statements(db_alias=db_alias) if any(
+        r.vex_source or r.vex_statement_key for r in disp_rows.values()
+    ) else {}  # fmt: skip
     disps_of: dict[str, list[m.Disposition]] = defaultdict(list)
     for d, f in _pairs(DISPOSES, db_alias=db_alias, to_entity_id__in=ids):
         if d in disp_rows:
-            disps_of[f].append(_disposition(disp_rows[d]))
+            disps_of[f].append(_disposition(disp_rows[d], statements))
 
+    # The shared feeds (G7, T52): every advisory an open finding concerns, with its prediction date and KEV answer.
+    feed_gaps, feeds_block = m.feed_status(
+        [(v.epss_date, v.kev, v.kev_catalog_version) for v in vulns.values() if is_advisory(v.vuln_id)],
+        now,
+        profile.get("feed_max_age_hours", 48),
+    )
     check_records = _check_records(db_alias=db_alias)
     max_overdue = acceptance_hours(db_alias=db_alias)
+    window = evaluation_hours(p["fedramp_class"], db_alias=db_alias) if deadlines else None
 
     def timeframe(level: str, column: str) -> int | None:
         if level == "N0" or not deadlines:
@@ -316,6 +378,7 @@ def evaluate_rows(
                 vector_source = f"check-record (decided by {record.decided_by} on {record.decided_on})"
             finding = m.Finding(
                 finding_id=fid,
+                vuln_id=vuln.vuln_id if vuln is not None else None,
                 status=f.status,
                 first_detected_at=f.first_detected_at,
                 first_evaluated_at=facts.first_evaluated_at if facts else None,
@@ -362,6 +425,7 @@ def evaluate_rows(
         return m.evaluate(
             item["finding"], item["decls"], disps_of.get(item["fid"], []), profile, now=now, timeframe_hours=timeframe,
             max_overdue_hours=max_overdue, top_level=LEVELS[-1], check_record=item["record"], chain=chain,
+            feed_gaps=feed_gaps, evaluation_window_hours=window,
         )  # fmt: skip
 
     def lev_by_component(evals: list[m.Evaluation]) -> dict[str, set[str]]:
@@ -387,6 +451,9 @@ def evaluate_rows(
             break
         evals = again
 
+    # A result that matches several components becomes one finding per component, grouped and evaluated at its most
+    # exposed member (the paper's resolution section, REQ-IRV-6): one row per member, each carrying the group's
+    # evaluation and naming the group.
     rows: list[dict[str, Any]] = []
     for item, e in zip(items, evals, strict=True):
         f, vuln = item["f"], item["vuln"]
@@ -398,17 +465,20 @@ def evaluate_rows(
             vuln_id=vuln.vuln_id if vuln is not None else None,
             vector_source=item["vector_source"],
             resolved_via=item["via"],
+            component_group=list(item["components"]),
         )
-        rows.append(row)
+        members = item["components"] if len(item["components"]) > 1 else (row["component_id"],)
+        rows.extend({**row, "component_id": member} for member in members)
     block = {
         "method": "vulnerability-evidence (samaydlette.com/research/vulnerability-evidence.html)",
         "profile": profile_block,
         "rules": rules_block(db_alias=db_alias),
         "fedramp_class": p.get("fedramp_class"),
         "evaluated_at": now.isoformat(),
+        "feeds": feeds_block,
         "not_evaluated": [
             "G6 (signing and build integrity)",
-            "the build side of G7 (stale scanner databases, missing feeds)",
+            "the build side of G7 (scanner errors)",
         ],
     }
     return rows, block

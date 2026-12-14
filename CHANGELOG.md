@@ -37,6 +37,37 @@
 - The `vdr_evaluations` collector withdraws a backing that no longer holds. An evaluation written without reconciliation
   evidence deletes the `CITES_INPUT` edge an earlier run left, so other methods stop reading the component as not
   internet-reachable.
+- The first evaluation carries forward (REQ-DLN-1). The `vdr_evaluations` collector records a finding's first
+  evaluation once, as a `finding_facts` node of source `aydlette_vdr`, and dates each evaluation it writes by it (or by
+  the exposure's opening, if later) instead of the run's time, so FedRAMP's deadlines stop moving forward each run. The
+  clock starts at the earlier of detection and the first evaluation, and a finding with neither recorded takes its clock
+  from this evaluation instead of having none.
+- A full or partial mitigation counts only once an observer or re-test confirms its control works (`tested`). Until
+  then it is queued as `mitigation-unverified`, lowers no rating and starts no clock. Migration `0004` rewords the
+  field's help text.
+- A missing or stale shared feed fails G7 for every finding (T52): no advisory carries a prediction date, the newest is
+  older than the governed `feed_max_age_hours` (default 48), or no advisory was read against the KEV catalog. Every
+  output carries a `feeds` block with the newest prediction date and the KEV catalog versions read.
+- Each finding publishes its evaluation window (VER-TFR-EVU), read from the rule rows for the class, and whether its
+  first evaluation came after it.
+- A finding carried by several components is published as one finding per component, each row naming the group
+  (`component_group`) and carrying the group's evaluation at its most exposed member, instead of one row on a joined
+  `a+b` id. The bridge backs a group's unreachability only when every member's reconciliation backs it.
+- Each evaluations run records what it evaluated with (REQ-PUB-5): the profile, rules, feeds and counts, in its run
+  report beside TAP's own record of the run and the plugin commit.
+- FedRAMP's report now gets this method's PAIN and LEV, each backed by a basis node per finding (the bases, the profile
+  and its digest), so it shows the provider's determination instead of its worst case. PAIN is handed over only when the
+  reachability it was computed with is backed; a disposition is still not handed over.
+- The evaluation profile is a governed setting (REQ-GOV-1): the evaluations collector is configurable, its run
+  configuration's `profile_id` is required, and the plugin no longer seeds a configuration for it (TAP leaves a
+  configurable collector's configurations to the operator). `AYDLETTE_VDR_PROFILE` is gone, and every Search requires
+  `profile_id`; nothing falls back to `aydlette-starter`. **Upgrade:** add a `configurations` entry for
+  `aydlette_vdr:vdr_evaluations` naming the profile to the boot record.
+- A VEX false positive follows its statement (REQ-DSP-5): VEX statements are grid records
+  (`aydlette_vdr__vex_statement`, supplied by an adapter from OpenVEX, CSAF or another format), and a false positive
+  cites one by `vex_source` and `vex_statement_key`. It loses force when the statement is gone, no longer says
+  `not_affected`, is about another vulnerability or does not cover the deployed version. The hand-set `vex_withdrawn`
+  flag and `vex_version` are removed; migration `0005` makes the change.
 
 ## 0.2.0
 

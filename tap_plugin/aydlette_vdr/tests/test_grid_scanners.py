@@ -21,7 +21,7 @@ pytest.importorskip(
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
 
-INPUTS = {"fedramp_class": "c", "now": s.NOW.isoformat()}
+INPUTS = {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": s.NOW.isoformat()}
 
 # The findings, by scanner and what was found where.
 T_LOG4SHELL_WEB = (s.TENABLE, "1:10.0.1.10:155999:8080:tcp", g.LOG4SHELL)
@@ -114,7 +114,12 @@ def test_evidence_moves_scanner_findings_out_of_the_urgent_column(grid):
     # The framework flaw (base 6.3, the Medium band) on app01, which holds PII and so is critical: N2, reachable and
     # likely exploitable.
     assert r[Q_FRAMEWORK_APP]["pain"] == "N2" and hours(r[Q_FRAMEWORK_APP]) == 1152
-    rec = {x["component"]: x for x in aydlette_reconcile(None, {"now": s.NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
+    rec = {
+        x["component"]: x
+        for x in aydlette_reconcile(
+            None, {"profile_id": "aydlette-starter", "now": s.NOW.isoformat()}, db_alias="default"
+        )["rows"]
+    }  # type: ignore[arg-type]
     assert rec[grid["app01"]]["ingress_authenticated"] and rec[grid["db01"]]["perimeter_backed"]
 
 
@@ -153,7 +158,9 @@ def test_the_bridge_writes_one_evaluation_per_scanner_finding_at_its_worst(grid)
 
     exposure_of = g.mint_exposures()  # by finding id
     states: dict[str, ComponentState] = {}
-    evaluated, block = evaluate_rows({"now": s.NOW.isoformat()}, deadlines=False, states_sink=states)
+    evaluated, block = evaluate_rows(
+        {"profile_id": "aydlette-starter", "now": s.NOW.isoformat()}, deadlines=False, states_sink=states
+    )
     doc, counts = build_evaluations(evaluated, states, block["profile"], s.NOW, open_exposure_rows())
     doc["metadata"] = build_header(doc)  # as the collector does before it submits
     result = grift_import(doc)
@@ -178,4 +185,4 @@ def test_the_bridge_writes_one_evaluation_per_scanner_finding_at_its_worst(grid)
     backed = backed_factors(list(findings.values()), scheme="aydlette")
     assert {k for k, v in findings.items() if backed[v]["internet_reachable"] is False} == {kernel, flood}
     assert counts["backed_unreachable"] == 2
-    assert all(backed[v]["likely_exploitable"] is None for v in findings.values())
+    assert all(backed[v]["likely_exploitable"] is not None for v in findings.values())  # handed over with its basis

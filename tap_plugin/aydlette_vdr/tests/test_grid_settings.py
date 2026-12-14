@@ -97,7 +97,9 @@ class Grid:
     def rows(self) -> dict[str, dict[str, Any]]:
         from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain
 
-        out = aydlette_pain(None, {"fedramp_class": "c", "now": NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
+        out = aydlette_pain(
+            None, {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
+        )  # type: ignore[arg-type]
         by_id = {v: k for k, v in self.ids.items()}
         return {by_id[r["finding_id"]]: r for r in out["rows"]}
 
@@ -200,6 +202,65 @@ def test_criticality_follows_access_through_the_search():
     role, vault = rows["role|chk:KMS.1"], rows["vault|chk:KMS.1"]
     assert role["criticality"] == "critical" and grid.ids["fn"] in role["classification_basis"]
     assert vault["criticality"] == "low"
-    rec = {x["component"]: x for x in aydlette_reconcile(None, {"now": NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
+    rec = {
+        x["component"]: x
+        for x in aydlette_reconcile(
+            None, {"profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
+        )["rows"]
+    }  # type: ignore[arg-type]
     assert [q["kind"] for q in rec[grid.ids["role"]]["queue"]] == ["inherited-criticality"]
     assert rec[grid.ids["vault"]]["queue"] == []
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-8")
+def test_a_finding_on_two_components_is_one_finding_per_component_evaluated_at_the_most_exposed(g: Grid):
+    from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain
+
+    g.component("role")
+    fid = g.finding("role", "chk:LOG.1")
+    g.edge(g.ids["fn"], fid, "CARRIES_COMPLIANCE_FINDING__compliance_core")  # the public function carries it too
+    out = aydlette_pain(
+        None, {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
+    )  # type: ignore[arg-type]
+    rows = [r for r in out["rows"] if r["finding_id"] == fid]
+    assert sorted(r["component_id"] for r in rows) == sorted([g.ids["fn"], g.ids["role"]])
+    assert all(r["component_group"] == sorted([g.ids["fn"], g.ids["role"]]) for r in rows)
+    assert all(r["irv"] for r in rows)  # the group takes its most exposed member, the public function
+    assert all("+" not in str(r["component_id"]) for r in out["rows"])
+
+
+@pytest.mark.spec("req-aydlette-vdr-dispositions-5")
+def test_a_vex_false_positive_follows_its_statement_on_the_grid(g: Grid):
+    from tap_grid.services import delete_node, patch_node
+
+    cve = "CVE-2026-0001"
+    fid = g.finding("fn", cve)
+    facts = g.node(
+        "aydlette_vdr__finding_facts", {"source": SOURCE, "facts_key": f"fn|{cve}", "deployed_version": "2.2"}
+    )
+    g.edge(facts, fid, "DESCRIBES_FINDING__aydlette_vdr")
+    statement = g.node("aydlette_vdr__vex_statement", {
+        "source": "vendor-vex", "statement_key": "doc-1#s1", "vuln_id": cve, "product": "pkg:example/lib",
+        "versions": ["2.1", "2.2"], "status": "not_affected", "justification": "vulnerable_code_not_present"})  # fmt: skip
+    d = g.node("aydlette_vdr__disposition", {
+        "source": SOURCE, "disposition_key": "fp-1", "kind": "false_positive", "reason": "the supplier's VEX statement",
+        "decided_by": "system owner", "decided_on": (NOW - timedelta(days=1)).date().isoformat(),
+        "review_by": (NOW + timedelta(days=90)).date().isoformat(),
+        "vex_source": "vendor-vex", "vex_statement_key": "doc-1#s1"})  # fmt: skip
+    g.edge(d, fid, "DISPOSES_FINDING__aydlette_vdr")
+    key = f"fn|{cve}"
+
+    def disposition() -> dict[str, Any]:
+        (rec,) = g.rows()[key]["dispositions"]
+        return rec
+
+    first = disposition()
+    assert first["in_force"], first
+    assert g.rows()[key]["group"] == "false_positive"
+    assert patch_node(statement, {"status": "affected"}).success  # the supplier changes it
+    assert not disposition()["in_force"] and "now says affected" in disposition()["state"]
+    assert patch_node(statement, {"status": "not_affected", "versions": ["2.1"]}).success  # no longer this version
+    assert not disposition()["in_force"] and "not the deployed version" in disposition()["state"]
+    assert delete_node(statement).success  # withdrawn
+    assert not disposition()["in_force"] and "not on the grid" in disposition()["state"]
+    assert g.rows()[key]["group"] != "false_positive"

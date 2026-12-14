@@ -80,6 +80,16 @@ class Declaration:
 
 
 @dataclass(frozen=True)
+class VexStatement:
+    """A supplier's VEX statement as the grid holds it (models/vex_statement.py)."""
+
+    statement_id: str
+    status: str  # not_affected | affected | fixed | under_investigation
+    versions: tuple[str, ...] = ()
+    vuln_id: str | None = None
+
+
+@dataclass(frozen=True)
 class Disposition:
     disposition_id: str
     kind: str
@@ -88,10 +98,14 @@ class Disposition:
     decided_on: date | None = None
     review_by: date | None = None
     control_id: str | None = None  # REQ-MIT-1: a mitigation names its control by inventory identifier
-    tested: bool = False  # a deflection is verified by an outside-in triggering-payload test (REQ-IRV-5)
+    # A deflection is verified by an outside-in triggering-payload test (REQ-IRV-5); a mitigation's control is confirmed
+    # to work by an observer or re-test (the clock section). Either way, `tested` records that the check passed.
+    tested: bool = False
     pain_after: str | None = None  # a partial mitigation's reduced rating (FRD-PMV)
-    vex_version: str | None = None  # REQ-DSP-5: the product version a VEX statement covers
-    vex_withdrawn: bool = False
+    # REQ-DSP-5: the VEX statement a false positive cites, and that statement as the grid holds it now (None when it is
+    # not on the grid: withdrawn, or never supplied).
+    vex_ref: str | None = None
+    vex: VexStatement | None = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +135,7 @@ class Finding:
     ssvc_source: str | None = None
     fix_state: str | None = None  # available | none_planned | pending; None is unknown, which counts as available
     deployed_version: str | None = None
+    vuln_id: str | None = None  # the vulnerability this evaluation is of; a VEX statement must be about it
     non_machine: bool = False  # a finding on a process that touches no machine-based resource (REQ-SRC-3)
     check_id: str | None = None  # a configuration finding's check (REQ-LEV-9); None for an advisory or no record
 
@@ -256,6 +271,7 @@ def classification(decl: Declaration | None) -> tuple[str, str, str]:
 
 # -------------------------------------------------------------------------------------------------------- dispositions
 INCOMPLETE = "incomplete: "
+UNVERIFIED = "UNVERIFIED: "  # a mitigation no observer or re-test has confirmed
 
 
 def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bool, str]:
@@ -263,7 +279,8 @@ def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bo
 
     Every kind needs the reason, who decided and when (REQ-DSP-1; REQ-LEV-4 for an override). A record missing any of
     them is published with "not recorded" but is not in force, and a decision dated after today has not been made yet.
-    A reason that starts with `INCOMPLETE` names what is missing.
+    A reason that starts with `INCOMPLETE` names what is missing. A mitigation counts only once an observer or re-test
+    confirms its control works (the clock section); until then it lowers nothing and starts no clock (`UNVERIFIED`).
     """
     if d.kind not in KINDS:
         return False, f"unknown kind {d.kind!r}"
@@ -281,15 +298,23 @@ def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bo
         return False, "a mitigation names no control (REQ-MIT-1)"
     if d.kind == MITIGATED and not d.pain_after:
         return False, "a partial mitigation records no reduced rating (FRD-PMV)"
+    if d.kind in (FULLY_MITIGATED, MITIGATED) and not d.tested:
+        return False, f"{UNVERIFIED}no observer or re-test confirms that control {d.control_id} works"
     if d.kind == DEFLECTION and not d.tested:
         return False, "deflection not verified by an outside-in triggering-payload test (REQ-IRV-5)"
     if d.kind == VENDOR_DEPENDENCY and finding.fix_state not in ("none_planned", "pending"):
         return False, "a fix is available or the fix state is unknown (REQ-VD-2, T12, T13)"
-    if d.kind == FALSE_POSITIVE and d.vex_version is not None:
-        if d.vex_withdrawn:
-            return False, "the VEX statement was withdrawn (T70)"
-        if d.vex_version != finding.deployed_version:
-            return False, f"the VEX statement covers {d.vex_version}, not the deployed version (T69)"
+    if d.kind == FALSE_POSITIVE and d.vex_ref is not None:
+        s = d.vex
+        if s is None:
+            return False, f"the VEX statement {d.vex_ref} is not on the grid: withdrawn or never supplied (T70)"
+        if s.status != "not_affected":
+            return False, f"the VEX statement {d.vex_ref} now says {s.status} (T70)"
+        if s.vuln_id and finding.vuln_id and s.vuln_id != finding.vuln_id:
+            return False, f"the VEX statement {d.vex_ref} is about {s.vuln_id}, not {finding.vuln_id}"
+        if finding.deployed_version not in s.versions:
+            covered = ", ".join(s.versions) or "no version"
+            return False, f"the VEX statement covers {covered}, not the deployed version (T69)"
     return True, "in force"
 
 
@@ -513,6 +538,37 @@ def pain(band: str, tier: str, scope: str, profile: dict[str, Any]) -> tuple[str
     }
 
 
+# ---------------------------------------------------------------------------------------------------------------- feeds
+def feed_status(
+    advisories: list[tuple[date | None, bool | None, str | None]], now: datetime, max_age_hours: int
+) -> tuple[tuple[str, ...], dict[str, Any]]:
+    """Whether the shared feeds the advisories rely on are present and current (G7, T52, REQ-LEV-2).
+
+    `advisories` holds, for each advisory an open finding concerns, its prediction date, its KEV answer and the KEV
+    catalog version it was read from. With no advisory, no feed is needed. A prediction feed none of them carries, or
+    whose newest date is older than the governed maximum age, is a gap; so is a KEV catalog none of them was read from.
+    A gap fails G7 for every finding, because every team relies on the shared feeds."""
+    gaps: list[str] = []
+    dates = [d for d, _, _ in advisories if d is not None]
+    newest = max(dates) if dates else None
+    versions = sorted({v for _, _, v in advisories if v})
+    if advisories:
+        if newest is None:
+            gaps.append("prediction feed missing: no advisory carries a prediction date")
+        elif datetime.combine(newest, datetime.min.time(), tzinfo=now.tzinfo) < now - timedelta(hours=max_age_hours):
+            gaps.append(f"prediction feed stale: newest date {newest.isoformat()}, older than {max_age_hours} h")
+        if all(kev is None for _, kev, _ in advisories):
+            gaps.append("KEV catalog not read: no advisory has a KEV answer")
+    block = {
+        "advisories": len(advisories),
+        "prediction_newest": newest.isoformat() if newest else NOT_RECORDED,
+        "kev_catalog_versions": versions or [NOT_RECORDED],
+        "max_age_hours": max_age_hours,
+        "gaps": gaps,
+    }
+    return tuple(gaps), block
+
+
 # --------------------------------------------------------------------------------------------------------------- result
 @dataclass
 class Evaluation:
@@ -533,6 +589,7 @@ class Evaluation:
     column: str
     dispositions: list[dict[str, Any]] = field(default_factory=list)
     group: str = "open"  # open | false_positive | fully_mitigated
+    first_evaluated_at: datetime | None = None  # recorded, or this evaluation's time when none is (REQ-DLN-1)
     clock_start: datetime | None = None
     clock_basis: str = ""
     due_at: datetime | None = None
@@ -544,10 +601,12 @@ class Evaluation:
     prediction: dict[str, Any] = field(default_factory=dict)
     environmental: dict[str, Any] = field(default_factory=dict)
     check: dict[str, Any] = field(default_factory=dict)  # a configuration finding's record and chain (REQ-LEV-12)
+    feed_gaps: list[str] = field(default_factory=list)  # a shared feed missing or stale (G7, T52)
+    evaluation_window: dict[str, Any] = field(default_factory=dict)  # VER-TFR-EVU: hours, late, basis
 
     def as_row(self) -> dict[str, Any]:
         row = dict(self.__dict__)
-        for key in ("clock_start", "due_at", "accept_by"):
+        for key in ("first_evaluated_at", "clock_start", "due_at", "accept_by"):
             row[key] = row[key].isoformat() if row[key] else None
         return row
 
@@ -571,6 +630,8 @@ def evaluate(
     top_level: str,
     check_record: CheckRecord | None = None,
     chain: Chain | None = None,
+    feed_gaps: tuple[str, ...] = (),
+    evaluation_window_hours: int | None = None,
 ) -> Evaluation:
     """Evaluate one finding. `timeframe_hours(pain, column)` returns hours or None (no timeframe, as for N1);
     `profile` is a validated profile. `top_level` is the scale's highest level, for G2. A configuration finding
@@ -593,6 +654,16 @@ def evaluate(
         })  # fmt: skip
         if ok:
             in_force.setdefault(d.kind, d)
+        elif why.startswith(UNVERIFIED):
+            queue.append(
+                {
+                    "kind": "mitigation-unverified",
+                    "subject": d.disposition_id,
+                    "opened_at": opened,
+                    "why": why.removeprefix(UNVERIFIED),
+                    "options": "record the observer's or re-test's confirmation that the control works",
+                }
+            )
         elif why.startswith(INCOMPLETE):
             queue.append(
                 {
@@ -647,8 +718,29 @@ def evaluate(
     # Re-evaluation never restarts the clock: a new declaration or a new observation changes the deadline's length, not
     # when it began, so re-rating a finding cannot be used to gain time. Only a verified mitigation that changed the
     # rating starts a new one (below).
-    first = finding.first_evaluated_at or finding.first_detected_at
-    start, basis = first, "first evaluation" if finding.first_evaluated_at else "detection (evaluated in the same pass)"
+    # The first evaluation is the one recorded, or this one when none is. The clock starts at the earlier of it and
+    # detection: a detection time is never later than the true evaluation, so starting there never extends a deadline.
+    recorded = finding.first_evaluated_at
+    first_evaluated = recorded or now
+    detected = finding.first_detected_at
+    if detected is not None and detected < first_evaluated:
+        first, basis = detected, "detection (never later than the first evaluation)"
+    else:
+        first = first_evaluated
+        basis = "first evaluation" if recorded else "first evaluation (this one: none recorded, no detection time)"
+    start = first
+    # The evaluation window (VER-TFR-EVU, read from the rules, REQ-RUL-1): the first evaluation should come within it
+    # after detection. A late one is published; it changes no deadline, which already counts from detection.
+    window: dict[str, Any] = {"hours": evaluation_window_hours, "late": None, "basis": "no class: window not read"}
+    if evaluation_window_hours is not None:
+        if detected is None:
+            window.update(late=False, basis="no detection time: evaluated on first sight")
+        else:
+            limit = detected + timedelta(hours=evaluation_window_hours)
+            late = first_evaluated > limit
+            window.update(
+                late=late, basis=f"first evaluation {'after' if late else 'by'} {limit.isoformat()} (VER-TFR-EVU)"
+            )
     d_on = in_force[MITIGATED].decided_on if MITIGATED in in_force else None
     if d_on is not None and "mitigation" in values:
         start, basis = datetime.combine(d_on, datetime.min.time(), tzinfo=now.tzinfo), "verified mitigation"
@@ -678,7 +770,8 @@ def evaluate(
         "G3": bool(group == "open" and due is not None and now >= due and not decided),
         "G4": bool(decl is not None and decl.undeclared_exposure),
         "G5": bool(declaration_gaps(decl)),
-        "G7": bool(decl is not None and decl.observer_gaps),
+        # Detection failed: a component's observers, or a shared feed every finding relies on (T52: all teams).
+        "G7": bool((decl is not None and decl.observer_gaps) or feed_gaps),
     }
     if not resolved:
         queue.append(
@@ -705,8 +798,8 @@ def evaluate(
         finding_id=finding.finding_id, resolved=resolved, component_id=decl.component_id if decl else None,
         irv=irv_value, irv_basis=irv_basis, lev=lev_value, lev_basis=lev_basis, pain=level, pain_values=values,
         band=band, band_basis=band_basis, criticality=tier, classification_basis=classification_basis, agency_scope=scope,
-        column=col, dispositions=records, group=group, clock_start=start, clock_basis=basis, due_at=due,
-        accept_by=accept_by, state=state, gates=gates, queue=queue,
+        column=col, dispositions=records, group=group, first_evaluated_at=first_evaluated, clock_start=start,
+        clock_basis=basis, due_at=due, accept_by=accept_by, state=state, gates=gates, queue=queue,
         declared_by={
             "classified_by": (decl.classified_by if decl else None) or NOT_RECORDED,
             "criticality_judged_by": (decl.criticality_judged_by if decl else None) or NOT_RECORDED,
@@ -719,4 +812,6 @@ def evaluate(
         },
         environmental=env,
         check=check,
+        feed_gaps=list(feed_gaps),
+        evaluation_window=window,
     )  # fmt: skip

@@ -21,7 +21,7 @@ pytest.importorskip(
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
 
-INPUTS = {"fedramp_class": "c", "now": g.NOW.isoformat()}
+INPUTS = {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": g.NOW.isoformat()}
 OVERLAY_ID = "fixture-overlay"
 
 
@@ -153,7 +153,12 @@ def test_the_summary_counts_gates_the_queue_and_the_withheld_tier(grid):
 def test_reconciliation_on_the_grid(grid):
     from tap_plugin.aydlette_vdr.searches.pain import aydlette_reconcile
 
-    rows = {r["component"]: r for r in aydlette_reconcile(None, {"now": g.NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
+    rows = {
+        r["component"]: r
+        for r in aydlette_reconcile(
+            None, {"profile_id": "aydlette-starter", "now": g.NOW.isoformat()}, db_alias="default"
+        )["rows"]
+    }  # type: ignore[arg-type]
     assert {rows[grid[c]]["cell"] for c in ("www", "api", "db")} == {"consistent"}
     assert rows[grid["www"]]["publicly_exposed"] and not rows[grid["api"]]["publicly_exposed"]
     assert grid["stray"] not in rows
@@ -163,7 +168,12 @@ def test_reconciliation_on_the_grid(grid):
 def test_coverage_counts_what_the_feeds_hold(grid):
     from tap_plugin.aydlette_vdr.searches.coverage import aydlette_coverage
 
-    c = {r["key"]: r for r in aydlette_coverage(None, {"now": g.NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
+    c = {
+        r["key"]: r
+        for r in aydlette_coverage(
+            None, {"profile_id": "aydlette-starter", "now": g.NOW.isoformat()}, db_alias="default"
+        )["rows"]
+    }  # type: ignore[arg-type]
     share = {k: (c[k]["covered"], c[k]["total"]) for k in c}
     assert share["advisory_cvss"] == (4, 6) and share["advisory_kev"] == (5, 6)
     assert share["advisory_epss"] == (3, 6) and share["advisory_ssvc"] == (2, 6)
@@ -188,7 +198,9 @@ def test_the_bridge_backs_only_reconciled_unreachability(grid):
 
     exposure_of = g.mint_exposures()  # by finding id
     states: dict[str, ComponentState] = {}
-    rows, block = evaluate_rows({"now": g.NOW.isoformat()}, deadlines=False, states_sink=states)
+    rows, block = evaluate_rows(
+        {"profile_id": "aydlette-starter", "now": g.NOW.isoformat()}, deadlines=False, states_sink=states
+    )
     doc, counts = build_evaluations(rows, states, block["profile"], g.NOW, open_exposure_rows())
     doc["metadata"] = build_header(doc)  # as the collector does before it submits
     result = grift_import(doc)
@@ -201,7 +213,12 @@ def test_the_bridge_backs_only_reconciled_unreachability(grid):
     backed = backed_factors(list(exposure_of.values()), scheme="aydlette")
     by_key = {k: backed[exposure_of[grid[k]]] for k in linked}
     assert {k for k in linked if by_key[k]["internet_reachable"] is False} == {"F2", "F4"}
-    assert all(by_key[k]["likely_exploitable"] is None and by_key[k]["pain"] is None for k in linked)
+    # LEV is handed over for every finding; PAIN for those reachable or with backed unreachability (F2, F4).
+    written = {n["node"]["finding_source_key"]: n["node"] for n in doc["batches"][0]["nodes"]
+               if n["entity"]["entity_type"] == "fedramp_20x_vdr__vdr_evaluation"}  # fmt: skip
+    irv = {k: written[k]["internet_reachable"] for k in linked}
+    assert all(by_key[k]["likely_exploitable"] is not None for k in linked)
+    assert {k for k in linked if by_key[k]["pain"] is not None} == {k for k in linked if irv[k] or k in ("F2", "F4")}
 
 
 @pytest.mark.spec("req-aydlette-vdr-bridge-7")
@@ -222,7 +239,9 @@ def test_a_backing_that_stops_holding_is_withdrawn_on_the_next_run(grid):
 
     def run(*, db_fails_g7: bool) -> dict[str, Any]:
         states: dict[str, ComponentState] = {}
-        rows, block = evaluate_rows({"now": g.NOW.isoformat()}, deadlines=False, states_sink=states)
+        rows, block = evaluate_rows(
+            {"profile_id": "aydlette-starter", "now": g.NOW.isoformat()}, deadlines=False, states_sink=states
+        )
         if db_fails_g7:  # the answer stays "declared internal, not reachable"; only its support is gone
             states[grid["db"]].g7 = ["observer stale"]
         doc, _ = build_evaluations(rows, states, block["profile"], g.NOW, open_exposure_rows())
@@ -270,5 +289,18 @@ def test_authenticated_ingress_lowers_privileges_and_the_prediction_decides(grid
     env = r["environmental"]
     assert env["modified"] == {"MPR": "L"} and env["vector"] == vuln(g.RESET_FLOOD).cvss_vector + "/MPR:L"
     assert (r["irv"], r["lev"], r["lev_basis"]) == (True, False, "prediction 0.02 < theta 0.1")
-    rows = {x["component"]: x for x in aydlette_reconcile(None, {"now": g.NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
+    rows = {
+        x["component"]: x
+        for x in aydlette_reconcile(
+            None, {"profile_id": "aydlette-starter", "now": g.NOW.isoformat()}, db_alias="default"
+        )["rows"]
+    }  # type: ignore[arg-type]
     assert rows[grid["api"]]["ingress_authenticated"] and not rows[grid["db"]]["ingress_authenticated"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-rules-4")
+def test_the_evaluation_window_comes_from_the_seeded_rule_rows(grid):
+    from tap_plugin.fedramp_20x_vdr.deadlines import evaluation_hours
+
+    window = rows_by_key()["F3"]["evaluation_window"]  # detected 30 days ago, evaluated now: late
+    assert window["hours"] == evaluation_hours("c") and window["late"] is True

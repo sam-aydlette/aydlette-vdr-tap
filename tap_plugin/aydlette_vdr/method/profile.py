@@ -134,6 +134,9 @@ def validate(profile: dict[str, Any] | None, rules_levels: Iterable[str]) -> dic
     fresh = p.get("observer_freshness_hours", 24)
     if isinstance(fresh, bool) or not isinstance(fresh, int) or not 1 <= fresh <= 24:
         raise ProfileError("observer_freshness_hours must be 1 to 24: observers run at least daily (REQ-IRV-3)")
+    feed_age = p.get("feed_max_age_hours", 48)
+    if isinstance(feed_age, bool) or not isinstance(feed_age, int) or feed_age < 1:
+        raise ProfileError("feed_max_age_hours must be a whole number of hours, at least 1 (T52)")
     margin = p.get("likely_overdue_margin_hours", 0)
     if isinstance(margin, bool) or not isinstance(margin, int) or margin < 0:
         raise ProfileError("likely_overdue_margin_hours must be a whole number of hours, at least 0 (REQ-DLN-2)")
