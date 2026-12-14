@@ -8,9 +8,8 @@ evaluations by scheme.
 What is written, per open exposure of a rated finding (several CVEs on one finding combine to the worst, and every
 exposure of one finding carries the finding's answer):
 
-* `internet_reachable` and `likely_exploitable`, this method's IRV and LEV.
-* `pain` stays null: this method hands over no PAIN. Its rating is in `rationale`, with the bases of all three and the
-  governed profile with its digest.
+* `internet_reachable`, `likely_exploitable` and `pain`, this method's IRV, LEV and PAIN, with the bases of all three
+  and the governed profile with its digest in `rationale`.
 * `evaluator` is `aydlette_vdr`, the evaluator this plugin registers for the scheme (`apps.py`).
 * `evaluated_at` is the finding's first evaluation, carried forward (REQ-DLN-1), or the time the exposure last opened if
   that is later. It is never the run's time, so the deadline FedRAMP's report counts from it does not move each run.
@@ -21,12 +20,20 @@ its first evaluation. It is written once and never rewritten.
 A rated finding with no open exposure gets no evaluation and is counted (`no_exposure`): a finding that names no
 vulnerability has none, and neither does one the exposure collector has not reached yet.
 
-What is backed, and so read as false by other methods: only `internet_reachable = false` when reconciliation supports
-it. The component is declared internal, Figure 6 finds it consistent, a fresh observation found no path, and G4, G5 and G7
-pass. The evaluation cites an evidence node holding the observers' results as its input for that factor (`CITES_INPUT`).
-Nothing else is backed. LEV false is a prediction (Figure 7), and narrowing and deflection are this method's own
-dispositions. Those values are recorded, and other methods still read them as the worst case. The scheme is registered
-with `accepts_evidence=False`: a person's evidence backs nothing on this method's evaluations.
+What is backed, and so counted by FedRAMP's report as the provider's determination (Sam, 2026-12-13: a rating with a
+recorded basis is presented as decided; a default stays the worst case):
+
+* `likely_exploitable`, always. LEV false rests on a prediction below the governed theta or a decided check record, LEV
+  true is the worst case; either way the basis is in the finding's basis node.
+* `pain`, when it is a level and the reachability it was computed with is itself backed: the finding is reachable, or
+  its unreachability is backed (below). A PAIN lowered by an unbacked "not reachable" is not handed over.
+* `internet_reachable = false`, only when reconciliation supports it. The component is declared internal, Figure 6
+  finds it consistent, a fresh observation found no path, and G4, G5 and G7 pass. The evaluation cites an evidence node
+  holding the observers' results. A narrowing or deflection lowers this method's IRV but is not handed over.
+
+PAIN and LEV cite one basis node per finding (`basis:<source>:<key>`) holding each CVE's bases, the profile and its
+digest, through `CITES_INPUT` with the factors it backs. The scheme is registered with `accepts_evidence=False`: a
+person's evidence backs nothing on this method's evaluations.
 
 A backing that no longer holds is withdrawn. An evaluation written without it carries a delete of the citation an earlier
 run may have left, so a component whose reconciliation stops supporting "not reachable" stops being read as backed on
@@ -114,7 +121,17 @@ def build_evaluations(
     edges: list[dict[str, Any]] = []
     evidence_keys: dict[str, dict[str, Any]] = {}
     withdrawn: list[dict[str, Any]] = []
-    counts = {"evaluations": 0, "backed_unreachable": 0, "irv": 0, "lev": 0, "no_exposure": 0, "first_evaluations": 0}
+    counts = {
+        "evaluations": 0,
+        "backed_unreachable": 0,
+        "backed_lev": 0,
+        "backed_pain": 0,
+        "irv": 0,
+        "lev": 0,
+        "no_exposure": 0,
+        "first_evaluations": 0,
+    }
+    basis_written: set[str] = set()
 
     def edge(etype: str, frm: dict[str, Any], to: dict[str, Any], properties: dict[str, Any] | None = None) -> None:
         edges.append({
@@ -149,7 +166,7 @@ def build_evaluations(
         pain = max((r["pain"] for r in rs if r["pain"]), key=order.index, default="not rated")
         first = rs[0]
         rationale = (
-            f"PAIN {pain} (not stored: this method hands over no PAIN). {profile} "
+            f"PAIN {pain}. {profile} "
             + " ".join(
                 f"[{r.get('vuln_id') or 'no CVE'}] IRV {r['irv']}: {r['irv_basis']}. LEV {r['lev']}: "
                 f"{r['lev_basis']}. PAIN {r['pain'] or 'not rated'}: band {r['band']} ({r['band_basis']}), "
@@ -171,7 +188,8 @@ def build_evaluations(
             nodes.append({
                 "entity": {"ref": f"v{len(nodes)}", "entity_type": EVALUATION, "dimensions": dict(DIMS),
                            "name": f"aydlette evaluation {first['source_key']}"[:255]},
-                "node": {**key, "likely_exploitable": lev, "internet_reachable": irv, "pain": None,
+                "node": {**key, "likely_exploitable": lev, "internet_reachable": irv,
+                         "pain": pain if pain in LEVELS else None,
                          "evaluator": EVALUATOR, "evaluated_at": evaluated_at(first_evaluated, x.get("opened_at")),
                          "rationale": rationale},
             })  # fmt: skip
@@ -180,6 +198,21 @@ def build_evaluations(
             counts["evaluations"] += 1
             counts["irv"] += irv
             counts["lev"] += lev
+            # PAIN and LEV, backed by the finding's basis node: LEV always, PAIN when a level computed on backed
+            # reachability (the finding is reachable, or its unreachability is backed).
+            factors = ["likely_exploitable"] + (["pain"] if pain in LEVELS and (irv or backed) else [])
+            bkey = {"source": SOURCE, "source_key": f"basis:{first['finding_source']}:{first['source_key']}"[:512]}
+            if fid not in basis_written:
+                basis_written.add(fid)
+                nodes.append({
+                    "entity": {"ref": f"x{len(nodes)}", "entity_type": EVIDENCE, "dimensions": {"fedramp.rule": "vdr"},
+                               "name": f"Rating basis {first['source_key']}"[:255]},
+                    "node": {**bkey, "name": f"Rating basis {first['source_key']}"[:255], "kind": "other",
+                             "description": rationale},
+                })  # fmt: skip
+            edge(CITES_INPUT, ev_ref, {"to_key": {"entity_type": EVIDENCE, "key": bkey}}, {"factors": factors})
+            counts["backed_lev"] += 1
+            counts["backed_pain"] += "pain" in factors
             if not backed:
                 for cid in cids:
                     # An earlier run may have backed this evaluation. Named by key, so nothing is read here; where no
@@ -212,8 +245,9 @@ def build_evaluations(
     doc: dict[str, Any] = {"metadata": {}, "_reserved": {}, "batches": [{
         "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": title, "dimensions": {}},
         "batch_node": {"source": "plugins.aydlette_vdr.collectors.vdr_evaluations", "name": title,
-                       "description": "This method's IRV and LEV as fedramp_20x_vdr evaluations of scheme aydlette; "
-                                      "unreachability backed only by reconciliation evidence."},
+                       "description": "This method's IRV, LEV and PAIN as fedramp_20x_vdr evaluations of scheme "
+                                      "aydlette, each backed by its basis; unreachability backed only by "
+                                      "reconciliation evidence."},
         "nodes": nodes, "edges": edges}]}  # fmt: skip
     if withdrawn:
         doc["batches"][0]["deletes"] = {"on_missing": "ignore", "on_tombstoned": "ignore", "nodes": [],

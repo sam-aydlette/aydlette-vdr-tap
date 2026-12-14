@@ -201,7 +201,12 @@ def test_the_bridge_backs_only_reconciled_unreachability(grid):
     backed = backed_factors(list(exposure_of.values()), scheme="aydlette")
     by_key = {k: backed[exposure_of[grid[k]]] for k in linked}
     assert {k for k in linked if by_key[k]["internet_reachable"] is False} == {"F2", "F4"}
-    assert all(by_key[k]["likely_exploitable"] is None and by_key[k]["pain"] is None for k in linked)
+    # LEV is handed over for every finding; PAIN for those reachable or with backed unreachability (F2, F4).
+    written = {n["node"]["finding_source_key"]: n["node"] for n in doc["batches"][0]["nodes"]
+               if n["entity"]["entity_type"] == "fedramp_20x_vdr__vdr_evaluation"}  # fmt: skip
+    irv = {k: written[k]["internet_reachable"] for k in linked}
+    assert all(by_key[k]["likely_exploitable"] is not None for k in linked)
+    assert {k for k in linked if by_key[k]["pain"] is not None} == {k for k in linked if irv[k] or k in ("F2", "F4")}
 
 
 @pytest.mark.spec("req-aydlette-vdr-bridge-7")

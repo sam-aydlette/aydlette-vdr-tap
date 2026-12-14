@@ -55,6 +55,9 @@
   `a+b` id. The bridge backs a group's unreachability only when every member's reconciliation backs it.
 - Each evaluations run records what it evaluated with (REQ-PUB-5): the profile, rules, feeds and counts, in its run
   report beside TAP's own record of the run and the plugin commit.
+- FedRAMP's report now gets this method's PAIN and LEV, each backed by a basis node per finding (the bases, the profile
+  and its digest), so it shows the provider's determination instead of its worst case. PAIN is handed over only when the
+  reachability it was computed with is backed; a disposition is still not handed over.
 
 ## 0.2.0
 

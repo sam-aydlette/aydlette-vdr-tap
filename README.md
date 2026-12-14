@@ -121,22 +121,24 @@ fedramp_20x_vdr evaluates exposures: one finding on one component in one contain
 after `fedramp_20x_vdr:vdr_exposures`. It writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open
 exposure of a finding the method rated:
 
-* `internet_reachable` and `likely_exploitable` are this method's IRV and LEV. Several CVEs on one finding combine to the
-  worst, and every exposure of one finding carries the finding's answer.
-* `pain` stays null: the method hands over no PAIN. Its rating and the bases of all three are in `rationale`, with the
-  governed profile and its digest. The profile is `aydlette-starter` unless `AYDLETTE_VDR_PROFILE` names another.
+* `internet_reachable`, `likely_exploitable` and `pain` are this method's IRV, LEV and PAIN. Several CVEs on one finding
+  combine to the worst, and every exposure of one finding carries the finding's answer. The bases of all three are in
+  `rationale`, with the governed profile and its digest. The profile is `aydlette-starter` unless `AYDLETTE_VDR_PROFILE` names another.
 * `evaluator` is `aydlette_vdr`, the evaluator the plugin registers for the scheme.
 
 A rated finding with no open exposure gets no evaluation, and the run's summary counts them. A finding that names no
 vulnerability (a configuration check, a Security Hub control) has no exposure, so it is rated by the Searches and is not
 handed over.
 
-Other methods read a factor as the worst case unless its method backs it. This collector backs only one thing:
-`internet_reachable = false`, when the component is declared internal, Figure 6 finds it consistent, a fresh
+Other methods, and FedRAMP's report, read a factor as the worst case unless its method backs it. A backed value is
+presented as the provider's determination. This collector backs LEV for every evaluation, and PAIN when it is a level
+computed on backed reachability, by citing one basis node per finding (`compliance_evidence`, key
+`basis:<source>:<key>`) that holds the bases, the profile and its digest. It backs `internet_reachable = false` when
+the component is declared internal, Figure 6 finds it consistent, a fresh
 observation found no path, and G4, G5 and G7 pass. The evaluation cites its input for that factor (`CITES_INPUT`): an
 evidence node (`compliance_evidence`, source `aydlette_vdr`, key `reconcile:<component>`) that lists the observations.
 When reconciliation stops supporting it, the next run deletes that citation and the factor reads as the worst case again.
-LEV false, narrowing and deflection are recorded but not backed. The scheme is registered with
+Narrowing and deflection lower this method's IRV but are not handed over, and neither is a PAIN computed on them. The scheme is registered with
 `accepts_evidence=False`, so a person's evidence backs nothing on these evaluations.
 Any method that reads fedramp_20x_vdr evaluations can read these by `evaluation_scheme: aydlette`.
 

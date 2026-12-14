@@ -178,4 +178,4 @@ def test_the_bridge_writes_one_evaluation_per_scanner_finding_at_its_worst(grid)
     backed = backed_factors(list(findings.values()), scheme="aydlette")
     assert {k for k, v in findings.items() if backed[v]["internet_reachable"] is False} == {kernel, flood}
     assert counts["backed_unreachable"] == 2
-    assert all(backed[v]["likely_exploitable"] is None for v in findings.values())
+    assert all(backed[v]["likely_exploitable"] is not None for v in findings.values())  # handed over with its basis

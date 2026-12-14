@@ -95,6 +95,26 @@ def test_a_run_records_the_profile_rules_feeds_and_counts_it_evaluated_with(tmp_
     assert "gaps" in rec["feeds"] and rec["findings"] >= 1 and rec["rated_rows"] >= rec["findings"], rec
 
 
+@pytest.mark.spec("req-aydlette-vdr-bridge-8")
+def test_fedramps_report_counts_the_handed_over_pain_and_lev(tmp_path: Path):
+    pytest.importorskip(
+        "tap_plugin.vuln_mosaic.collectors.refresh.gridwrite", reason="needs vuln_mosaic installed beside aydlette_vdr"
+    )
+    from tap_plugin.aydlette_vdr.tests import cve_grid as g
+    from tap_plugin.fedramp_20x_vdr.evaluations import backed_factors
+    from tap_plugin.fedramp_20x_vdr.exposures import open_exposure_rows
+
+    g.build_grid()
+    g.enrich(tmp_path / "vuln-mosaic-home")
+    g.mint_exposures()
+    run()
+    backed = backed_factors(
+        [str(x["exposure_id"]) for x in open_exposure_rows()], scheme="aydlette", db_alias="default"
+    )
+    assert backed and all(b["likely_exploitable"] is not None for b in backed.values()), backed
+    assert any(b["pain"] in ("N0", "N1", "N2", "N3", "N4", "N5") for b in backed.values()), backed
+
+
 def _diagnostics(report: Any) -> list[dict[str, Any]]:
     """Every diagnostic dict anywhere in the stored report, whatever list it sits in."""
     out: list[dict[str, Any]] = []

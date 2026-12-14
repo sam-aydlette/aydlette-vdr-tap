@@ -88,6 +88,7 @@ class VdrEvaluationsCollector(CollectorBase):
         ctx.submit_grift(doc)
         summary = (
             f"{counts['evaluations']} exposures evaluated (scheme aydlette): {counts['irv']} IRV, {counts['lev']} LEV; "
+            f"PAIN handed over with its basis for {counts['backed_pain']}, LEV for {counts['backed_lev']}; "
             f"{counts['backed_unreachable']} not internet-reachable with reconciliation evidence; "
             f"{counts['no_exposure']} rated findings have no open exposure; "
             f"{counts['first_evaluations']} first evaluations recorded."
