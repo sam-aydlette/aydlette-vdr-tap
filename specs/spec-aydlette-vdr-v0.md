@@ -491,6 +491,7 @@ A profile (`aydlette_vdr__profile`) holds every governed choice: θ and its rati
 | req-aydlette-vdr-governance-3 | The profile digest is stable | Implemented | REQ-GOV-1: The same profile always yields the same digest, which every output records. | `test_profile_digest_is_stable` |
 | req-aydlette-vdr-governance-4 | Signed conformance results | Backlog | T67: An output names its profile version and carries the signed results of that version's conformance tests; a consumer flags a failed test. | REQ-GOV-2. |
 | req-aydlette-vdr-governance-5 | The digest covers the defaults that ran | Implemented | REQ-GOV-1: The published sha256 is taken over the profile merged with the global defaults, so a change to a default changes the digest even when the profile document does not change. | `test_a_change_to_the_defaults_changes_the_digest` |
+| req-aydlette-vdr-governance-6 | The profile is a governed setting | Implemented | REQ-GOV-1: the evaluations collector takes its profile from its run configuration (`profile_id`, required), which the operator sets in a boot record, the editor or the API, so TAP versions and audits it and each offering can have its own; the plugin seeds none. Every Search requires `profile_id` too. A run naming a profile not on the grid fails. | `test_the_profile_is_a_required_setting_and_an_unknown_one_fails_the_run` (grid) |
 
 ### Publication And The Queue
 ----

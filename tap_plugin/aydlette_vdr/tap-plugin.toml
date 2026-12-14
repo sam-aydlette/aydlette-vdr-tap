@@ -34,8 +34,6 @@ FLOW_TARGET__aydlette_vdr = "edges/FLOW_TARGET__aydlette_vdr.edge.json"
 [grift]
 profiles = "grift/profiles.grift.json"
 searches = "grift/searches.grift.json"
-# Each collector's one not-configurable run configuration: TAP 0.6 runs a collector only through a configuration.
-run_configuration = "grift/run-configuration.grift.json"
 
 [searches]
 aydlette-pain = "tap_plugin.aydlette_vdr.searches.pain.aydlette_pain"

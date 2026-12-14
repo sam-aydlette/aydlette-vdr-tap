@@ -97,7 +97,9 @@ class Grid:
     def rows(self) -> dict[str, dict[str, Any]]:
         from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain
 
-        out = aydlette_pain(None, {"fedramp_class": "c", "now": NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
+        out = aydlette_pain(
+            None, {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
+        )  # type: ignore[arg-type]
         by_id = {v: k for k, v in self.ids.items()}
         return {by_id[r["finding_id"]]: r for r in out["rows"]}
 
@@ -200,7 +202,12 @@ def test_criticality_follows_access_through_the_search():
     role, vault = rows["role|chk:KMS.1"], rows["vault|chk:KMS.1"]
     assert role["criticality"] == "critical" and grid.ids["fn"] in role["classification_basis"]
     assert vault["criticality"] == "low"
-    rec = {x["component"]: x for x in aydlette_reconcile(None, {"now": NOW.isoformat()}, db_alias="default")["rows"]}  # type: ignore[arg-type]
+    rec = {
+        x["component"]: x
+        for x in aydlette_reconcile(
+            None, {"profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
+        )["rows"]
+    }  # type: ignore[arg-type]
     assert [q["kind"] for q in rec[grid.ids["role"]]["queue"]] == ["inherited-criticality"]
     assert rec[grid.ids["vault"]]["queue"] == []
 
@@ -212,7 +219,9 @@ def test_a_finding_on_two_components_is_one_finding_per_component_evaluated_at_t
     g.component("role")
     fid = g.finding("role", "chk:LOG.1")
     g.edge(g.ids["fn"], fid, "CARRIES_COMPLIANCE_FINDING__compliance_core")  # the public function carries it too
-    out = aydlette_pain(None, {"fedramp_class": "c", "now": NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
+    out = aydlette_pain(
+        None, {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
+    )  # type: ignore[arg-type]
     rows = [r for r in out["rows"] if r["finding_id"] == fid]
     assert sorted(r["component_id"] for r in rows) == sorted([g.ids["fn"], g.ids["role"]])
     assert all(r["component_group"] == sorted([g.ids["fn"], g.ids["role"]]) for r in rows)

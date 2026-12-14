@@ -58,6 +58,11 @@
 - FedRAMP's report now gets this method's PAIN and LEV, each backed by a basis node per finding (the bases, the profile
   and its digest), so it shows the provider's determination instead of its worst case. PAIN is handed over only when the
   reachability it was computed with is backed; a disposition is still not handed over.
+- The evaluation profile is a governed setting (REQ-GOV-1): the evaluations collector is configurable, its run
+  configuration's `profile_id` is required, and the plugin no longer seeds a configuration for it (TAP leaves a
+  configurable collector's configurations to the operator). `AYDLETTE_VDR_PROFILE` is gone, and every Search requires
+  `profile_id`; nothing falls back to `aydlette-starter`. **Upgrade:** add a `configurations` entry for
+  `aydlette_vdr:vdr_evaluations` naming the profile to the boot record.
 
 ## 0.2.0
 

@@ -8,7 +8,11 @@ DEFAULT_MAX_RESULTS = 1000
 MAX_RESULTS = 5000
 
 _COMMON: dict[str, Any] = {
-    "profile_id": {"type": "string", "minLength": 1, "default": "aydlette-starter", "description": "Governed profile."},
+    "profile_id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The governed profile to evaluate with; required, since a run with no profile fails (REQ-GOV-1).",
+    },
     "declaration_source": {"type": "string", "description": "Read only the declarations of this source."},
     "now": {"type": "string", "format": "date-time", "description": "Evaluate as of this time (default: now)."},
     "max_results": {"type": "integer", "minimum": 1, "maximum": MAX_RESULTS, "default": DEFAULT_MAX_RESULTS},
@@ -17,7 +21,7 @@ _COMMON: dict[str, Any] = {
 INPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["fedramp_class"],
+    "required": ["fedramp_class", "profile_id"],
     "properties": {
         "fedramp_class": {"type": "string", "enum": ["a", "b", "c", "d"], "description": "The offering's class."},
         **_COMMON,
@@ -29,14 +33,14 @@ INPUT_SCHEMA: dict[str, Any] = {
 RECONCILE_INPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": [],
+    "required": ["profile_id"],
     "properties": dict(_COMMON),
 }
 
 COVERAGE_INPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": [],
+    "required": ["profile_id"],
     "properties": {
         **_COMMON,
         "finding_source": {"type": "string", "description": "Count only the findings of this source."},

@@ -41,7 +41,8 @@
        "type": "object",
        "additionalProperties": false,
        "required": [
-        "fedramp_class"
+        "fedramp_class",
+        "profile_id"
        ],
        "properties": {
         "fedramp_class": {
@@ -57,8 +58,7 @@
         "profile_id": {
          "type": "string",
          "minLength": 1,
-         "default": "aydlette-starter",
-         "description": "Governed profile."
+         "description": "The governed profile to evaluate with; required, since a run with no profile fails (REQ-GOV-1)."
         },
         "declaration_source": {
          "type": "string",
@@ -106,7 +106,8 @@
        "type": "object",
        "additionalProperties": false,
        "required": [
-        "fedramp_class"
+        "fedramp_class",
+        "profile_id"
        ],
        "properties": {
         "fedramp_class": {
@@ -122,8 +123,7 @@
         "profile_id": {
          "type": "string",
          "minLength": 1,
-         "default": "aydlette-starter",
-         "description": "Governed profile."
+         "description": "The governed profile to evaluate with; required, since a run with no profile fails (REQ-GOV-1)."
         },
         "declaration_source": {
          "type": "string",
@@ -170,13 +170,14 @@
       "input_schema": {
        "type": "object",
        "additionalProperties": false,
-       "required": [],
+       "required": [
+        "profile_id"
+       ],
        "properties": {
         "profile_id": {
          "type": "string",
          "minLength": 1,
-         "default": "aydlette-starter",
-         "description": "Governed profile."
+         "description": "The governed profile to evaluate with; required, since a run with no profile fails (REQ-GOV-1)."
         },
         "declaration_source": {
          "type": "string",
@@ -215,13 +216,14 @@
       "input_schema": {
        "type": "object",
        "additionalProperties": false,
-       "required": [],
+       "required": [
+        "profile_id"
+       ],
        "properties": {
         "profile_id": {
          "type": "string",
          "minLength": 1,
-         "default": "aydlette-starter",
-         "description": "Governed profile."
+         "description": "The governed profile to evaluate with; required, since a run with no profile fails (REQ-GOV-1)."
         },
         "declaration_source": {
          "type": "string",

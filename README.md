@@ -82,7 +82,7 @@ precondition.
 
 ## Searches
 
-* `aydlette-pain` (`fedramp_class` is required; `profile_id` defaults to `aydlette-starter`): one row per open finding,
+* `aydlette-pain` (`fedramp_class` and `profile_id` are required): one row per open finding,
   including configuration and DAST findings, which need no CVE. Each row gives the component and how the finding was
   resolved to it, IRV, LEV and PAIN with their bases, the values behind the rating (severity band, criticality tier,
   initial score, agency scope), the dispositions and whether each is in force, the clock (start, due, accept-by, state, evaluation window), gates G1 to G5 and G7,
@@ -118,12 +118,13 @@ along with where the timeframes came from (REQ-RUL-2).
 One collector, `aydlette_vdr:vdr_evaluations`, puts this method on the same grid as VDR-max and other methods.
 fedramp_20x_vdr evaluates exposures: one finding on one component in one container under one owner, kept by its own
 `vdr_exposures` collector for every open finding that names a vulnerability. Run this collector after the observers and
-after `fedramp_20x_vdr:vdr_exposures`. It writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open
+after `fedramp_20x_vdr:vdr_exposures`. Its run configuration names the governed profile (`profile_id`, required). The
+operator sets it, for example in a boot record's `configurations`, and a run naming no profile on the grid fails. It writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open
 exposure of a finding the method rated:
 
 * `internet_reachable`, `likely_exploitable` and `pain` are this method's IRV, LEV and PAIN. Several CVEs on one finding
   combine to the worst, and every exposure of one finding carries the finding's answer. The bases of all three are in
-  `rationale`, with the governed profile and its digest. The profile is `aydlette-starter` unless `AYDLETTE_VDR_PROFILE` names another.
+  `rationale`, with the governed profile and its digest.
 * `evaluator` is `aydlette_vdr`, the evaluator the plugin registers for the scheme.
 
 A rated finding with no open exposure gets no evaluation, and the run's summary counts them. A finding that names no
@@ -144,7 +145,8 @@ Any method that reads fedramp_20x_vdr evaluations can read these by `evaluation_
 
 ## Profiles
 
-One profile is seeded. Copy it under your own `profile_id` and govern it.
+One profile is seeded. Copy it under your own `profile_id`, govern it, and name it in the evaluations collector's run
+configuration and the Searches' `profile_id`.
 
 * `aydlette-starter`: the method's global defaults (the combining table that moves the severity band down one step
   for each criticality tier below critical, the scale table by agency count, the severity fallback to a band, no SSVC

@@ -73,6 +73,8 @@ def _inputs(inputs: dict[str, Any], schema: dict[str, Any] = INPUT_SCHEMA) -> di
     p.update({k: v for k, v in inputs.items() if v is not None})
     if "fedramp_class" in schema["required"] and p.get("fedramp_class") not in ("a", "b", "c", "d"):
         raise ValueError("fedramp_class is required: one of a, b, c, d")
+    if "profile_id" in schema["required"] and not p.get("profile_id"):
+        raise ValueError("profile_id is required: the governed profile to evaluate with (REQ-GOV-1, T18)")
     return p
 
 
@@ -244,7 +246,7 @@ def evaluate_rows(
 
     `deadlines=False` evaluates without a FedRAMP class: IRV, LEV and PAIN do not depend on it, the clock does, so every
     row then has no due date. `states_sink`, when given, receives each component's reconciliation state."""
-    p = _inputs(inputs or {}, INPUT_SCHEMA if deadlines else {**INPUT_SCHEMA, "required": []})
+    p = _inputs(inputs or {}, INPUT_SCHEMA if deadlines else {**INPUT_SCHEMA, "required": ["profile_id"]})
     now = _as_of(p.get("now"))
     profile, profile_block = load_profile(p["profile_id"], db_alias=db_alias)
     scope = read_scope.DEFAULT_SCOPE
