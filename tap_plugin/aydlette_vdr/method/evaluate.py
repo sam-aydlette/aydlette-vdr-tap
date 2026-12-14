@@ -80,6 +80,16 @@ class Declaration:
 
 
 @dataclass(frozen=True)
+class VexStatement:
+    """A supplier's VEX statement as the grid holds it (models/vex_statement.py)."""
+
+    statement_id: str
+    status: str  # not_affected | affected | fixed | under_investigation
+    versions: tuple[str, ...] = ()
+    vuln_id: str | None = None
+
+
+@dataclass(frozen=True)
 class Disposition:
     disposition_id: str
     kind: str
@@ -92,8 +102,10 @@ class Disposition:
     # to work by an observer or re-test (the clock section). Either way, `tested` records that the check passed.
     tested: bool = False
     pain_after: str | None = None  # a partial mitigation's reduced rating (FRD-PMV)
-    vex_version: str | None = None  # REQ-DSP-5: the product version a VEX statement covers
-    vex_withdrawn: bool = False
+    # REQ-DSP-5: the VEX statement a false positive cites, and that statement as the grid holds it now (None when it is
+    # not on the grid: withdrawn, or never supplied).
+    vex_ref: str | None = None
+    vex: VexStatement | None = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +135,7 @@ class Finding:
     ssvc_source: str | None = None
     fix_state: str | None = None  # available | none_planned | pending; None is unknown, which counts as available
     deployed_version: str | None = None
+    vuln_id: str | None = None  # the vulnerability this evaluation is of; a VEX statement must be about it
     non_machine: bool = False  # a finding on a process that touches no machine-based resource (REQ-SRC-3)
     check_id: str | None = None  # a configuration finding's check (REQ-LEV-9); None for an advisory or no record
 
@@ -291,11 +304,17 @@ def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bo
         return False, "deflection not verified by an outside-in triggering-payload test (REQ-IRV-5)"
     if d.kind == VENDOR_DEPENDENCY and finding.fix_state not in ("none_planned", "pending"):
         return False, "a fix is available or the fix state is unknown (REQ-VD-2, T12, T13)"
-    if d.kind == FALSE_POSITIVE and d.vex_version is not None:
-        if d.vex_withdrawn:
-            return False, "the VEX statement was withdrawn (T70)"
-        if d.vex_version != finding.deployed_version:
-            return False, f"the VEX statement covers {d.vex_version}, not the deployed version (T69)"
+    if d.kind == FALSE_POSITIVE and d.vex_ref is not None:
+        s = d.vex
+        if s is None:
+            return False, f"the VEX statement {d.vex_ref} is not on the grid: withdrawn or never supplied (T70)"
+        if s.status != "not_affected":
+            return False, f"the VEX statement {d.vex_ref} now says {s.status} (T70)"
+        if s.vuln_id and finding.vuln_id and s.vuln_id != finding.vuln_id:
+            return False, f"the VEX statement {d.vex_ref} is about {s.vuln_id}, not {finding.vuln_id}"
+        if finding.deployed_version not in s.versions:
+            covered = ", ".join(s.versions) or "no version"
+            return False, f"the VEX statement covers {covered}, not the deployed version (T69)"
     return True, "in force"
 
 

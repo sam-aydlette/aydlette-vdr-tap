@@ -433,10 +433,21 @@ def test_t16_past_review_by_is_absent_and_queued():
 
 @pytest.mark.spec("req-aydlette-vdr-dispositions-5")
 def test_t69_t70_vex_false_positive_needs_the_deployed_version_and_a_live_statement():
-    f = F(deployed_version="2.2")
-    assert ev(f, [D()], [disp("false_positive", vex_version="2.1")]).group == "open"
-    assert ev(f, [D()], [disp("false_positive", vex_version="2.2", vex_withdrawn=True)]).group == "open"
-    assert ev(f, [D()], [disp("false_positive", vex_version="2.2")]).group == "false_positive"
+    from tap_plugin.aydlette_vdr.method.evaluate import VexStatement
+
+    f = F(deployed_version="2.2", vuln_id="CVE-1")
+
+    def fp(statement):
+        return ev(f, [D()], [disp("false_positive", vex_ref="vendor:s1", vex=statement)])
+
+    holds = VexStatement("vendor:s1", "not_affected", ("2.1", "2.2"), "CVE-1")
+    assert fp(holds).group == "false_positive"
+    assert fp(VexStatement("vendor:s1", "not_affected", ("2.1",), "CVE-1")).group == "open"  # T69: not this version
+    assert fp(VexStatement("vendor:s1", "affected", ("2.2",), "CVE-1")).group == "open"  # T70: changed
+    assert fp(None).group == "open"  # T70: withdrawn, the statement is gone from the grid
+    assert fp(VexStatement("vendor:s1", "not_affected", ("2.2",), "CVE-2")).group == "open"  # another vulnerability
+    gone = fp(None).dispositions[0]
+    assert not gone["in_force"] and "not on the grid" in gone["state"], gone
 
 
 @pytest.mark.spec("req-aydlette-vdr-gates-1")

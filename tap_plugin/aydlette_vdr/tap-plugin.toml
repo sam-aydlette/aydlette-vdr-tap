@@ -21,6 +21,7 @@ aydlette_vdr__profile = "tap_plugin.aydlette_vdr.models.profile.Profile"
 aydlette_vdr__check_record = "tap_plugin.aydlette_vdr.models.profile.CheckRecord"
 aydlette_vdr__observation = "tap_plugin.aydlette_vdr.models.observation.Observation"
 aydlette_vdr__declared_flow = "tap_plugin.aydlette_vdr.models.observation.DeclaredFlow"
+aydlette_vdr__vex_statement = "tap_plugin.aydlette_vdr.models.vex_statement.VexStatement"
 
 [edges]
 DECLARES_COMPONENT__aydlette_vdr = "edges/DECLARES_COMPONENT__aydlette_vdr.edge.json"

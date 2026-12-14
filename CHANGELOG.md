@@ -63,6 +63,11 @@
   configurable collector's configurations to the operator). `AYDLETTE_VDR_PROFILE` is gone, and every Search requires
   `profile_id`; nothing falls back to `aydlette-starter`. **Upgrade:** add a `configurations` entry for
   `aydlette_vdr:vdr_evaluations` naming the profile to the boot record.
+- A VEX false positive follows its statement (REQ-DSP-5): VEX statements are grid records
+  (`aydlette_vdr__vex_statement`, supplied by an adapter from OpenVEX, CSAF or another format), and a false positive
+  cites one by `vex_source` and `vex_statement_key`. It loses force when the statement is gone, no longer says
+  `not_affected`, is about another vulnerability or does not cover the deployed version. The hand-set `vex_withdrawn`
+  flag and `vex_version` are removed; migration `0005` makes the change.
 
 ## 0.2.0
 

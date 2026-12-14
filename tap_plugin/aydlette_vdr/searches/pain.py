@@ -39,7 +39,16 @@ from ..method import evaluate as m
 from ..method import profile as prof
 from ..method import reconcile as rc
 from ..method.coverage import is_advisory
-from ..models import CheckRecord, ComponentDeclaration, DeclaredFlow, Disposition, FindingFacts, Observation, Profile
+from ..models import (
+    CheckRecord,
+    ComponentDeclaration,
+    DeclaredFlow,
+    Disposition,
+    FindingFacts,
+    Observation,
+    Profile,
+    VexStatement,
+)
 from .schema import INPUT_SCHEMA, RECONCILE_INPUT_SCHEMA
 
 CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
@@ -134,13 +143,26 @@ def _declaration(row: ComponentDeclaration, target: str) -> m.Declaration:
     )
 
 
-def _disposition(row: Disposition) -> m.Disposition:
+def _disposition(row: Disposition, statements: dict[tuple[str, str], m.VexStatement]) -> m.Disposition:
+    cites = row.vex_source or row.vex_statement_key  # half a reference cites a statement no one can find: void
     return m.Disposition(
         disposition_id=f"{row.source}:{row.disposition_key}", kind=row.kind, reason=row.reason,
         decided_by=row.decided_by, decided_on=row.decided_on, review_by=row.review_by, control_id=row.control_id,
-        tested=bool(row.tested), pain_after=row.pain_after, vex_version=row.vex_version,
-        vex_withdrawn=bool(row.vex_withdrawn),
+        tested=bool(row.tested), pain_after=row.pain_after,
+        vex_ref=f"{row.vex_source}:{row.vex_statement_key}" if cites else None,
+        vex=statements.get((row.vex_source or "", row.vex_statement_key or "")) if cites else None,
     )  # fmt: skip
+
+
+def _vex_statements(*, db_alias: str) -> dict[tuple[str, str], m.VexStatement]:
+    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, VexStatement, db_alias=db_alias)
+    return {
+        (r.source, r.statement_key): m.VexStatement(
+            statement_id=f"{r.source}:{r.statement_key}", status=r.status,
+            versions=tuple(str(v) for v in (r.versions or [])), vuln_id=r.vuln_id,
+        )
+        for r in rel
+    }  # fmt: skip
 
 
 #: The facts fields the method reads. A finding may have several facts nodes: a scanner's, and the one this plugin's
@@ -310,10 +332,13 @@ def evaluate_rows(
     facts_of = {f: merge_facts(rows) for f, rows in facts_by_finding.items()}
 
     disp_rows = {str(r.entity_id): r for r in read_scope.node_relation(scope, Disposition, db_alias=db_alias)}
+    statements = _vex_statements(db_alias=db_alias) if any(
+        r.vex_source or r.vex_statement_key for r in disp_rows.values()
+    ) else {}  # fmt: skip
     disps_of: dict[str, list[m.Disposition]] = defaultdict(list)
     for d, f in _pairs(DISPOSES, db_alias=db_alias, to_entity_id__in=ids):
         if d in disp_rows:
-            disps_of[f].append(_disposition(disp_rows[d]))
+            disps_of[f].append(_disposition(disp_rows[d], statements))
 
     # The shared feeds (G7, T52): every advisory an open finding concerns, with its prediction date and KEV answer.
     feed_gaps, feeds_block = m.feed_status(
@@ -353,6 +378,7 @@ def evaluate_rows(
                 vector_source = f"check-record (decided by {record.decided_by} on {record.decided_on})"
             finding = m.Finding(
                 finding_id=fid,
+                vuln_id=vuln.vuln_id if vuln is not None else None,
                 status=f.status,
                 first_detected_at=f.first_detected_at,
                 first_evaluated_at=facts.first_evaluated_at if facts else None,
