@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A new collector, `check_records`, reads a provider's register of decided check records over HTTPS. Its settings map
+  the register's field names and check ids to the grid's. Migration `0006` adds `source` to a check record, so the
+  reader touches only the records it wrote.
 - Chained settings are settled from footholds (REQ-LEV-11 as revised 2026-12-15; T82). Findings that meet each other's
   precondition only in a cycle are NLEV unless a finding that is LEV for a reason of its own stands behind the cycle.
   Before, a cycle was LEV.

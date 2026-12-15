@@ -80,6 +80,7 @@ class CheckRecord(BaseModel):
         "decided_by": c.OPT_STR,
         "decided_on": c.OPT_DATE,
         "review_by": c.OPT_DATE,
+        "source": c.OPT_STR,
     }
     FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = c.validation(FIELD_CRUD_SCHEMA)
     CREATE_REQUIRED: ClassVar[list[str]] = ["check_id"]
@@ -93,6 +94,7 @@ class CheckRecord(BaseModel):
     decided_by = c.opt_char(255, "Who decided. Null = a proposal, not in force.")
     decided_on = c.opt_date("When. Null = a proposal, not in force.")
     review_by = c.opt_date("When it lapses.")
+    source = c.opt_char(128, "The writer that keeps this record in step with a register. Null: seeded or made by hand.")
 
     class Meta(BaseModel.Meta):
         db_table = "aydlette_vdr__check_record"

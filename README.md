@@ -82,6 +82,31 @@ reason of their own. A finding is LEV through the chain only if the chain reache
 each other's precondition only in a cycle are NLEV. Each row's `check` block publishes the record it read, what it checked and the finding that met the
 precondition.
 
+## Check records from a register
+
+A check record is decided by a person (REQ-LEV-10). A provider that keeps those decisions in a file can publish it and
+let the `aydlette_vdr:check_records` collector read it, instead of entering each record by hand. The register is one
+JSON document at an HTTPS URL:
+
+```json
+{"records": [{"check_id": "S3.8", "precondition": "credential", "rationale": "Why.",
+              "decided_by": "A named person", "decided_on": "2026-12-15", "review_by": "2027-12-15"}]}
+```
+
+`records` may also be an object keyed by check id. `vector` is optional. The collector's run configuration fits it to
+the provider's own register, so nothing about a provider is in code:
+
+| Setting | What it does |
+|---|---|
+| `register_url` | Where the register is. Required. |
+| `id_prefixes` | What to put in front of a register's check id to get a grid `vuln_id` (`["aws-securityhub:"]`). Omitted: the ids are already the grid's. |
+| `id_aliases` | For a check no prefix reaches: the register's id, and the grid ids it stands for. |
+| `field_names` | The register's own name for a field (`{"rationale": "justification"}`). |
+
+A record is written for each check on the grid it reaches, over a seeded proposal for the same check. Nothing is filled
+in: a record with no decider stays a proposal. A record the register drops goes back to a proposal on the next run. A
+register that cannot be read fails the run and changes nothing. Run the collector before `vdr_evaluations`.
+
 ## Searches
 
 * `aydlette-pain` (`fedramp_class` and `profile_id` are required): one row per open finding,
