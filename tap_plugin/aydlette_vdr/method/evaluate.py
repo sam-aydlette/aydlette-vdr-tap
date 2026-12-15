@@ -42,6 +42,9 @@ LEV_OVERRIDE = "lev_override"
 VENDOR_DEPENDENCY = "vendor_dependency"
 RISK_ACCEPTED = "risk_accepted"
 OPERATIONAL_REQUIREMENT = "operational_requirement"
+#: The group of a finding whose weakness is real and has been accepted: FedRAMP's accepted vulnerability, reported in
+#: its accepted-vulnerability document and not among the active ones.
+ACCEPTED = "accepted"
 KINDS: tuple[str, ...] = (
     FALSE_POSITIVE, FULLY_MITIGATED, MITIGATED, NARROWING, DEFLECTION, LEV_OVERRIDE,
     VENDOR_DEPENDENCY, RISK_ACCEPTED, OPERATIONAL_REQUIREMENT,
@@ -358,8 +361,16 @@ def environmental(
 
 
 # ------------------------------------------------------------------------------------------------------------ IRV, LEV
+#: The basis prefix of a reachability read from the observers because nothing is declared.
+NOTHING_DECLARED = "nothing declared"
+
+
 def irv(
-    finding: Finding, decl: Declaration | None, resolved: bool, in_force: dict[str, Disposition]
+    finding: Finding,
+    decl: Declaration | None,
+    resolved: bool,
+    in_force: dict[str, Disposition],
+    observed: str | None = None,
 ) -> tuple[bool, str]:
     """Figure 5's irv(finding), first match deciding.
 
@@ -367,10 +378,18 @@ def irv(
     an unresolved finding, an observed contradiction (G4) and a missing intent all return before "declared internal"
     can lower anything. Reachability then follows the declaration, because it is the governed statement a person owns.
     A missing or stale observer does not flip it back; it fails G7, which is published beside the rating, and it
-    withholds the backing the environmental vector and the bridge need."""
+    withholds the backing the environmental vector and the bridge need.
+
+    `observed` is the exposure the fresh observations show for a finding whose component nothing declares
+    (`reconcile.observed_intents`), or None when they show none. It decides reachability only: the finding stays
+    unresolved, queued and at the fail-safe classification, and the missing declaration is named in the basis. A
+    declaration is still required. Its absence does not hide what the observers saw."""
     if finding.non_machine:
         return False, "non-machine resource (REQ-SRC-3)"
     if not resolved or decl is None:
+        if observed in EXPOSURE_ORDER:
+            path = "no path observed" if observed == "internal" else f"observed {observed}"
+            return observed != "internal", f"{NOTHING_DECLARED}: {path}"
         return True, "unresolved (fail-safe)"
     if decl.undeclared_exposure:
         return True, "undeclared exposure (G4)"
@@ -588,7 +607,7 @@ class Evaluation:
     agency_scope: str
     column: str
     dispositions: list[dict[str, Any]] = field(default_factory=list)
-    group: str = "open"  # open | false_positive | fully_mitigated
+    group: str = "open"  # open | false_positive | fully_mitigated | accepted
     first_evaluated_at: datetime | None = None  # recorded, or this evaluation's time when none is (REQ-DLN-1)
     clock_start: datetime | None = None
     clock_basis: str = ""
@@ -632,6 +651,7 @@ def evaluate(
     chain: Chain | None = None,
     feed_gaps: tuple[str, ...] = (),
     evaluation_window_hours: int | None = None,
+    observed: str | None = None,
 ) -> Evaluation:
     """Evaluate one finding. `timeframe_hours(pain, column)` returns hours or None (no timeframe, as for N1);
     `profile` is a validated profile. `top_level` is the scale's highest level, for G2. A configuration finding
@@ -686,7 +706,7 @@ def evaluate(
             )
 
     finding, v, env = environmental(finding, vec.parse(finding.cvss_vector), decl)
-    irv_value, irv_basis = irv(finding, decl, resolved, in_force)
+    irv_value, irv_basis = irv(finding, decl, resolved, in_force, observed)
     check: dict[str, Any] = {}
     if finding.check_id is not None:
         lev_value, lev_basis, check = lev_setting(finding, irv_value, check_record, in_force, chain, today)
@@ -713,6 +733,10 @@ def evaluate(
         group = FALSE_POSITIVE
     elif FULLY_MITIGATED in in_force:
         group = FULLY_MITIGATED
+    elif RISK_ACCEPTED in in_force or OPERATIONAL_REQUIREMENT in in_force:
+        # A real weakness, accepted by a named person until a review date. It keeps its rating and has no deadline to
+        # miss: the decision replaces the deadline, and lapses with its review_by.
+        group = ACCEPTED
 
     # The clock (REQ-DLN-1, -3): the start carries forward; a verified mitigation that changed the rating starts a new one.
     # Re-evaluation never restarts the clock: a new declaration or a new observation changes the deadline's length, not

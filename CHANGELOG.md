@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Chained settings are settled from footholds (REQ-LEV-11 as revised 2026-12-15; T82). Findings that meet each other's
+  precondition only in a cycle are NLEV unless a finding that is LEV for a reason of its own stands behind the cycle.
+  Before, a cycle was LEV.
+- `aydlette-starter` is now the sample profile with the recommended settings, usable as shipped (profile version
+  0.2.0). Its theta is unchanged at 0.10; only its description and rationale changed. The bundle has a new batch id, so
+  an existing grid takes the new wording on its next seed.
+
 ## 0.3.0
 
 Moves the plugin to TAP 0.7 and closes the gaps between the plugin and the paper that the 2026-12-12 review found.

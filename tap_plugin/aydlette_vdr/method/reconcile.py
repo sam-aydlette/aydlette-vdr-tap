@@ -52,6 +52,7 @@ What reconciliation backs, for the environmental vector (method/evaluate.py, `en
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -376,6 +377,46 @@ def access(
         senders={t: tuple(sorted(s)) for t, s in senders.items()},
         identities=identities,
     )
+
+
+def observed_intents(
+    targets: Iterable[str],
+    declarations: dict[str, Declaration],
+    observations: list[Observation],
+    flows: list[Flow],
+    *,
+    now: datetime,
+    freshness_hours: int = MAX_FRESHNESS_HOURS,
+) -> dict[str, str]:
+    """The exposure the fresh observations show for each component in `targets` that nothing declares.
+
+    The same reading as a declared component's suggested intent: a path any fresh observer found is public-edge; no
+    path, by a fresh inside-out observer, is public-backed when a reachable component feeds it and internal otherwise.
+    A component with no fresh answer is absent, and so is one with only an outside-in "no path": a probe that got no
+    answer does not show there is no way in. The result stands in for the missing declaration when a finding is rated;
+    it is never written as one."""
+    window = timedelta(hours=min(freshness_hours, MAX_FRESHNESS_HOURS))
+    paths: dict[str, list[Observation]] = {}
+    for o in observations:
+        if o.kind == INTERNET_PATH and _fresh(o.observed_at, now, window):
+            paths.setdefault(o.target, []).append(o)
+    seen = {t: any(o.path_found for o in os_) for t, os_ in paths.items()}
+
+    def reachable(component: str | None) -> bool:
+        return bool(component) and (_public(declarations.get(component or "")) or seen.get(component or "", False))
+
+    out: dict[str, str] = {}
+    for t in targets:
+        if t in declarations or t not in paths:
+            continue
+        if seen[t]:
+            out[t] = "public-edge"
+        elif any(o.observer == INSIDE_OUT for o in paths[t]):
+            fed = any(f.target == t and reachable(f.source) for f in flows) or any(
+                o.kind == FLOW and o.target == t and o.path_found and reachable(o.source) for o in observations
+            )
+            out[t] = "public-backed" if fed else "internal"
+    return out
 
 
 def upstream(acc: Access, precondition: str | None, components: tuple[str, ...]) -> tuple[str, ...] | None:

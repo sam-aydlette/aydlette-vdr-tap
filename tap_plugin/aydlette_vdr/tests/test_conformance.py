@@ -46,8 +46,9 @@ def P(**over):  # noqa: N802
 
 
 def ev(
-    finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=None, chain=None, feed_gaps=(), window=None
-):
+    finding=None, decls=(), disps=(), profile=None, now=NOW, check_record=None, chain=None, feed_gaps=(), window=None,
+    observed=None,
+):  # fmt: skip
     return evaluate(
         finding or Finding("f", first_detected_at=NOW - timedelta(days=1)),
         list(decls),
@@ -61,6 +62,7 @@ def ev(
         chain=chain,
         feed_gaps=feed_gaps,
         evaluation_window_hours=window,
+        observed=observed,
     )
 
 
@@ -105,6 +107,22 @@ def test_t7_t38_unresolved_is_irv_fail_safe_and_queued():
     assert e.irv and not e.resolved
     assert e.criticality == "critical" and e.agency_scope == "many"
     assert [q["kind"] for q in e.queue] == ["unresolved"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-9")
+def test_nothing_declared_reads_the_observers_for_reachability_and_nothing_else():
+    quiet = ev(F(cvss_vector=AVAIL), [], observed="internal")
+    assert not quiet.irv and quiet.irv_basis == "nothing declared: no path observed"
+    # The declaration is still owed: unresolved, queued, and everything no observer can see stays the worst case.
+    assert not quiet.resolved and [q["kind"] for q in quiet.queue] == ["unresolved"]
+    assert quiet.criticality == "critical" and quiet.agency_scope == "many"
+    for seen in ("public-edge", "public-backed"):
+        e = ev(F(cvss_vector=AVAIL), [], observed=seen)
+        assert e.irv and e.irv_basis == f"nothing declared: observed {seen}" and not e.resolved
+    # No fresh answer is the fail-safe, as before, and a declaration is never overridden by what was observed.
+    assert ev(F(cvss_vector=AVAIL), []).irv_basis == "unresolved (fail-safe)"
+    declared = ev(F(cvss_vector=AVAIL), [D("public-edge")], observed="internal")
+    assert declared.irv and declared.irv_basis == "declared public-edge"
 
 
 @pytest.mark.spec("req-aydlette-vdr-sources-1")
@@ -466,6 +484,25 @@ def test_t11_past_timeframe_without_disposition_fails_g3():
 def test_t14_past_max_overdue_is_reported_accepted():
     e = ev(F(first_detected_at=NOW - timedelta(days=200)), [D()])
     assert e.state.startswith("accepted")
+
+
+@pytest.mark.spec("req-aydlette-vdr-dispositions-14")
+@pytest.mark.parametrize("kind", ["risk_accepted", "operational_requirement"])
+def test_an_accepted_finding_is_its_own_group_with_its_rating_and_no_deadline(kind):
+    late = F(cvss_vector=NET, first_detected_at=NOW - timedelta(days=30))
+    undecided = ev(late, [D()])
+    assert (undecided.group, undecided.state) == ("open", "overdue") and undecided.gates["G3"]
+    accepted = ev(late, [D()], [disp(kind, decided_by="Owner", decided_on=TODAY, review_by=TODAY + timedelta(days=90))])
+    assert (accepted.group, accepted.state, accepted.due_at) == ("accepted", "accepted", None)
+    assert accepted.pain == undecided.pain and not accepted.gates["G3"]  # still rated; nothing left to miss
+    # A lapsed acceptance is absent: the finding is open and overdue again.
+    lapsed = ev(late, [D()], [disp(kind, decided_by="Owner", decided_on=TODAY - timedelta(days=9),
+                                    review_by=TODAY - timedelta(days=1))])  # fmt: skip
+    assert (lapsed.group, lapsed.state) == ("open", "overdue") and lapsed.gates["G3"]
+    # A false positive in force still wins: the scanner was wrong, so there is nothing to accept.
+    both = ev(late, [D()], [disp("false_positive", decided_by="Owner", decided_on=TODAY, review_by=TODAY + timedelta(days=90)),
+                             disp(kind, decided_by="Owner", decided_on=TODAY, review_by=TODAY + timedelta(days=90))])  # fmt: skip
+    assert both.group == "false_positive"
 
 
 @pytest.mark.spec("req-aydlette-vdr-clock-2")

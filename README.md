@@ -77,8 +77,9 @@ names its precondition: what an attacker must already have before the setting he
 Holders and identities come from `access` observations, and senders from declared and observed flows. A component
 with no declared flow and no fresh flow observation has unknown senders; a flow observation with no sender and no path
 says the observer looked and found none. A check with no
-record in force is LEV. Findings that wait on each other's LEV are settled by iteration from every finding LEV, so a
-cycle stays LEV. Each row's `check` block publishes the record it read, what it checked and the finding that met the
+record in force is LEV. Findings that wait on each other's LEV are settled from footholds, the findings that are LEV for a
+reason of their own. A finding is LEV through the chain only if the chain reaches back to one, so findings that meet
+each other's precondition only in a cycle are NLEV. Each row's `check` block publishes the record it read, what it checked and the finding that met the
 precondition.
 
 ## Searches
@@ -144,6 +145,12 @@ Narrowing and deflection lower this method's IRV but are not handed over, and ne
 `accepts_evidence=False`, so a person's evidence backs nothing on these evaluations.
 Any method that reads fedramp_20x_vdr evaluations can read these by `evaluation_scheme: aydlette`.
 
+**Read deadlines from `aydlette-pain`, not from `vdr-deadlines`.** fedramp_20x_vdr's `vdr-deadlines` Search computes a
+bound on purpose: every open evaluation gets the worst-case remediation row (the class, N5, likely exploitable and
+internet-reachable), counted from detection, whatever rating was handed over. It is never later than the exact deadline,
+so it is safe, but it reads nearly everything as overdue. It also does not know a finding was accepted. The method's own
+clock (start, due date, state) is in each `aydlette-pain` row and counted in `aydlette-summary`.
+
 ## Profiles
 
 One profile is seeded. Copy it under your own `profile_id`, govern it, and name it in the evaluations collector's run
@@ -151,8 +158,8 @@ configuration and the Searches' `profile_id`.
 
 * `aydlette-starter`: the method's global defaults (the combining table that moves the severity band down one step
   for each criticality tier below critical, the scale table by agency count, the severity fallback to a band, no SSVC
-  overlay). It sets θ = 0.10 only so that it runs. The
-  method gives θ no default (REQ-LEV-2), and the rationale says so.
+  overlay) and θ = 0.10, the recommended value. It is the sample profile and is usable as shipped. A provider that
+  governs different values copies it under its own `profile_id` and publishes its own rationale (REQ-LEV-2).
 
 A profile is refused (the Search fails) when θ or its rationale is missing, when it enables half of the SSVC overlay
 (T68), or when its scale mapping does not cover every level the rules publish (T19).
