@@ -1,7 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
+Follows the paper as revised on 2026-12-15 and adds a reader for a provider's check-record register. Requires TAP 0.7.0
+or later, fedramp_20x_vdr 0.5.1, compliance_core 0.9.2 and computing_core 0.13.0, as 0.3.0 did. Three results change
+for the same grid: an accepted finding leaves the `open` group, a component with nothing declared is rated on what the
+observers saw, and a precondition cycle with no foothold is NLEV. Migration `0006` adds one nullable column.
+
+- A finding with a risk acceptance or an operational requirement in force is in its own group, `accepted`, with state
+  `accepted` and no deadline. Before, it stayed in `open`. A false positive and a full mitigation still come first.
+- A finding whose component nothing declares takes its reachability from the fresh observations of its carriers, and
+  its basis says nothing was declared. With no fresh answer it is IRV, the fail-safe, which before applied whatever was
+  observed. The finding stays unresolved and queued, and an observation never overrides a declaration. This departs
+  from REQ-IRV-1 and REQ-IRV-6 until the paper says the same (criterion irv-9).
 - A new collector, `check_records`, reads a provider's register of decided check records over HTTPS. Its settings map
   the register's field names and check ids to the grid's. Migration `0006` adds `source` to a check record, so the
   reader touches only the records it wrote.
