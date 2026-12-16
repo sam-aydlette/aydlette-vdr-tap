@@ -12,6 +12,7 @@ from tap_plugin.aydlette_vdr.method.reconcile import (
     Flow,
     Observation,
     access,
+    observed_intents,
     perimeter_backed,
     reconcile,
     upstream,
@@ -248,3 +249,22 @@ def test_senders_nobody_can_name_are_unresolved():
     assert senders([looked]) == ()  # the observer looked and found no sender
     stale = Observation("telemetry:db", "telemetry", "flow", "db", False, NOW - timedelta(hours=48))
     assert senders([stale]) is None
+
+
+@pytest.mark.spec("req-aydlette-vdr-reconcile-18")
+def test_the_observers_answer_for_a_component_nothing_declares():
+    decls = {"cdn": D("cdn", "public-edge")}
+    obs = [
+        path("open", True, "outside-in"),  # any fresh observer that found a path
+        path("quiet", False),  # inside-out looked and found none
+        path("origin", False), flow_seen("cdn", "origin"),  # no direct path, fed by a public component
+        path("probed", False, "outside-in"),  # a probe that got no answer does not show there is no way in
+        path("stale", False, age_h=30),  # older than the window
+        path("cdn", True),  # declared: its own reconciliation speaks for it
+    ]  # fmt: skip
+    got = observed_intents(["open", "quiet", "origin", "probed", "stale", "silent", "cdn"], decls, obs, [], now=NOW)
+    assert got == {"open": "public-edge", "quiet": "internal", "origin": "public-backed"}
+    # A declared flow from a reachable sender backs it the same way, and a tighter window drops an older answer.
+    fed = observed_intents(["db"], decls, [path("db", False)], [Flow("f", "cdn", "db", ("internal",))], now=NOW)
+    assert fed == {"db": "public-backed"}
+    assert observed_intents(["quiet"], {}, [path("quiet", False, age_h=3)], [], now=NOW, freshness_hours=2) == {}

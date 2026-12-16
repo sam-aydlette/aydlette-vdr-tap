@@ -159,7 +159,7 @@ def test_t81_holders_the_observers_never_reported_are_lev(g: Grid):
 
 
 @pytest.mark.spec("req-aydlette-vdr-lev-24")
-def test_t82_two_settings_that_wait_on_each_other_are_both_lev(g: Grid):
+def test_t82_settings_that_meet_each_others_precondition_only_in_a_cycle_are_nlev(g: Grid):
     g.component("a")
     g.component("b")
     g.finding("a", "chk:KMS.1")
@@ -167,7 +167,22 @@ def test_t82_two_settings_that_wait_on_each_other_are_both_lev(g: Grid):
     g.holds("b", "a")
     g.holds("a", "b")
     rows = g.rows()
-    assert rows["a|chk:KMS.1"]["lev"] and rows["b|chk:KMS.1"]["lev"]
+    assert not rows["a|chk:KMS.1"]["lev"] and not rows["b|chk:KMS.1"]["lev"]  # each assumes what the other would give
+
+
+@pytest.mark.spec("req-aydlette-vdr-lev-24")
+def test_t82_a_cycle_with_a_foothold_behind_it_is_lev(g: Grid):
+    g.component("a")
+    g.component("b")
+    g.finding("a", "chk:KMS.1")
+    g.finding("b", "chk:KMS.1")
+    g.holds("b", "a")
+    g.holds("a", "b")
+    g.holds("fn", "a")
+    g.finding("fn", "chk:OPEN.1")  # the floor: LEV for a reason of its own
+    rows = g.rows()
+    assert rows["fn|chk:OPEN.1"]["lev_basis"].startswith("floor")
+    assert rows["a|chk:KMS.1"]["lev"] and rows["b|chk:KMS.1"]["lev"]  # a through fn, b through a
 
 
 @pytest.mark.spec("req-aydlette-vdr-lev-18")
@@ -181,6 +196,31 @@ def test_an_undeclared_holder_with_a_lev_finding_makes_a_credential_setting_lev(
     g.finding("ghost", "chk:OPEN.1")  # undeclared: unresolved, so IRV, so LEV by the floor
     kms = g.rows()["role|chk:KMS.1"]
     assert kms["lev"] and kms["check"]["met_by"] == {"component": g.ids["ghost"], "finding": g.ids["ghost|chk:OPEN.1"]}
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-9")
+def test_a_finding_on_an_undeclared_host_is_rated_on_what_the_observers_saw(g: Grid):
+    g.ids["ghost"] = g.node("computing_core__host", {"name": "ghost", "stable_id": "ghost"},
+                            dimensions={"tap.computing.host_type": "assert"})  # fmt: skip
+    g.finding("ghost", "chk:OPEN.1")
+    assert g.rows()["ghost|chk:OPEN.1"]["irv_basis"] == "unresolved (fail-safe)"  # nobody looked
+
+    def looked(key: str, found: bool, age_h: int) -> None:
+        seen = g.node("aydlette_vdr__observation", {
+            "source": "fixture", "observation_key": key, "observer": "inside-out", "kind": "internet-path",
+            "path_found": found, "observed_at": (NOW - timedelta(hours=age_h)).isoformat(), "method": "fixture",
+            "evidence": "fixture"})  # fmt: skip
+        g.edge(seen, g.ids["ghost"], "OBSERVES_COMPONENT__aydlette_vdr")
+
+    looked("ghost|stale", False, 30)
+    assert g.rows()["ghost|chk:OPEN.1"]["irv_basis"] == "unresolved (fail-safe)"  # an old answer is no answer
+    looked("ghost|fresh", False, 1)
+    row = g.rows()["ghost|chk:OPEN.1"]
+    assert (row["irv"], row["irv_basis"], row["resolved"]) == (False, "nothing declared: no path observed", False)
+    assert row["criticality"] == "critical" and "unresolved" in {q["kind"] for q in row["queue"]}
+    looked("ghost|path", True, 1)  # a bad input changes the result
+    row = g.rows()["ghost|chk:OPEN.1"]
+    assert (row["irv"], row["irv_basis"]) == (True, "nothing declared: observed public-edge")
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-17")

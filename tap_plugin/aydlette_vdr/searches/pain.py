@@ -9,12 +9,14 @@ nothing.
 A finding resolves to a component by the grid's own edges, the shared identifier (REQ-IRV-6): the declarations on the nodes
 that carry it (`CARRIES_COMPLIANCE_FINDING`), else, for a package finding, the declarations on its owner, container and
 programs as `fedramp_20x_vdr`'s reach names them. Several declarations merge to the most exposed and most sensitive. No
-declaration is unresolved: IRV, the fail-safe classification, queued.
+declaration is unresolved: the fail-safe classification, queued, and IRV unless the fresh observations of its
+carriers show no path, in which case the basis says nothing is declared.
 
 A configuration finding (its vulnerability record is a check, not an advisory) takes LEV from its check record and the
 precondition chain (REQ-LEV-9 to -11). Whether a precondition is met depends on other findings' LEV, so the chain is
-settled by iteration: every chained finding starts LEV and becomes NLEV only once nothing upstream is LEV. Findings that
-each meet the other's precondition never get there, so a cycle stays LEV.
+settled from footholds: no finding starts as met by another, so the first round leaves LEV only the findings that are
+LEV for a reason of their own, and each later round adds those a LEV finding now reaches. Findings that meet each
+other's precondition only in a cycle are never reached, so with no foothold behind them they are NLEV.
 """
 
 from __future__ import annotations
@@ -295,6 +297,11 @@ def evaluate_rows(
     freshness = profile.get("observer_freshness_hours", 24)
     states = rc.reconcile(merged_decls, observations, flows, now=now, freshness_hours=freshness)
     access = rc.access(observations, flows, now=now, freshness_hours=freshness)
+    # What the observers show for the carriers nothing declares: read in place of the missing intent, never as one.
+    undeclared = rc.observed_intents(
+        sorted({c for cs in carriers.values() for c in cs}), merged_decls, observations, flows,
+        now=now, freshness_hours=freshness,
+    )  # fmt: skip
     if states_sink is not None:
         states_sink.update(states)
     declared: dict[str, list[m.Declaration]] = defaultdict(list)
@@ -410,7 +417,12 @@ def evaluate_rows(
             # Where the finding sits, declared or not: a holder or sender with no declaration still meets a
             # precondition with its LEV findings.
             on = {*components, *carriers[fid], *(reach[fid] if via != "carrier" else ())}
+            # A finding nothing declares takes the most exposed answer among its carriers, and none when the observers
+            # are silent on any of them.
+            seen = [undeclared.get(c) for c in sorted(carriers[fid])] if via == "none" else []
+            observed = max(seen, key=m.EXPOSURE_ORDER.index) if seen and None not in seen else None
             items.append({
+                "observed": observed,
                 "f": f, "fid": fid, "via": via, "vuln": vuln, "vector_source": vector_source, "finding": finding,
                 "decls": decl_list, "record": record, "components": components, "on": on,
                 "upstream": rc.upstream(access, record.precondition, components) if record is not None else None,
@@ -425,7 +437,7 @@ def evaluate_rows(
         return m.evaluate(
             item["finding"], item["decls"], disps_of.get(item["fid"], []), profile, now=now, timeframe_hours=timeframe,
             max_overdue_hours=max_overdue, top_level=LEVELS[-1], check_record=item["record"], chain=chain,
-            feed_gaps=feed_gaps, evaluation_window_hours=window,
+            feed_gaps=feed_gaps, evaluation_window_hours=window, observed=item["observed"],
         )  # fmt: skip
 
     def lev_by_component(evals: list[m.Evaluation]) -> dict[str, set[str]]:
@@ -436,13 +448,10 @@ def evaluate_rows(
                     out[c].add(item["fid"])
         return out
 
-    # The chain, to its greatest fixed point: start with every finding LEV, then re-evaluate until nothing changes. Each
-    # round can only turn LEV into NLEV, so it ends within one round per finding.
-    everyone: dict[str, set[str]] = defaultdict(set)
-    for item in items:
-        for c in item["on"]:
-            everyone[c].add(item["fid"])
-    evals = [run(item, everyone) for item in items]
+    # The chain, to its least fixed point (REQ-LEV-11): start with no finding met by another, so only footholds are LEV
+    # (the floor, observed exploitation, a score at or above theta, no record in force, unresolved holders), then
+    # re-evaluate until nothing changes. Each round can only turn NLEV into LEV, so it ends within one round per finding.
+    evals = [run(item, {}) for item in items]
     for _ in range(len(items)):
         lev_on = lev_by_component(evals)
         again = [run(item, lev_on) if item["finding"].check_id else e for item, e in zip(items, evals, strict=True)]

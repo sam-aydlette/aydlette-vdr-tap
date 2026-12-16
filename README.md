@@ -77,9 +77,35 @@ names its precondition: what an attacker must already have before the setting he
 Holders and identities come from `access` observations, and senders from declared and observed flows. A component
 with no declared flow and no fresh flow observation has unknown senders; a flow observation with no sender and no path
 says the observer looked and found none. A check with no
-record in force is LEV. Findings that wait on each other's LEV are settled by iteration from every finding LEV, so a
-cycle stays LEV. Each row's `check` block publishes the record it read, what it checked and the finding that met the
+record in force is LEV. Findings that wait on each other's LEV are settled from footholds, the findings that are LEV for a
+reason of their own. A finding is LEV through the chain only if the chain reaches back to one, so findings that meet
+each other's precondition only in a cycle are NLEV. Each row's `check` block publishes the record it read, what it checked and the finding that met the
 precondition.
+
+## Check records from a register
+
+A check record is decided by a person (REQ-LEV-10). A provider that keeps those decisions in a file can publish it and
+let the `aydlette_vdr:check_records` collector read it, instead of entering each record by hand. The register is one
+JSON document at an HTTPS URL:
+
+```json
+{"records": [{"check_id": "S3.8", "precondition": "credential", "rationale": "Why.",
+              "decided_by": "A named person", "decided_on": "2026-12-15", "review_by": "2027-12-15"}]}
+```
+
+`records` may also be an object keyed by check id. `vector` is optional. The collector's run configuration fits it to
+the provider's own register, so nothing about a provider is in code:
+
+| Setting | What it does |
+|---|---|
+| `register_url` | Where the register is. Required. |
+| `id_prefixes` | What to put in front of a register's check id to get a grid `vuln_id` (`["aws-securityhub:"]`). Omitted: the ids are already the grid's. |
+| `id_aliases` | For a check no prefix reaches: the register's id, and the grid ids it stands for. |
+| `field_names` | The register's own name for a field (`{"rationale": "justification"}`). |
+
+A record is written for each check on the grid it reaches, over a seeded proposal for the same check. Nothing is filled
+in: a record with no decider stays a proposal. A record the register drops goes back to a proposal on the next run. A
+register that cannot be read fails the run and changes nothing. Run the collector before `vdr_evaluations`.
 
 ## Searches
 
@@ -144,6 +170,12 @@ Narrowing and deflection lower this method's IRV but are not handed over, and ne
 `accepts_evidence=False`, so a person's evidence backs nothing on these evaluations.
 Any method that reads fedramp_20x_vdr evaluations can read these by `evaluation_scheme: aydlette`.
 
+**Read deadlines from `aydlette-pain`, not from `vdr-deadlines`.** fedramp_20x_vdr's `vdr-deadlines` Search computes a
+bound on purpose: every open evaluation gets the worst-case remediation row (the class, N5, likely exploitable and
+internet-reachable), counted from detection, whatever rating was handed over. It is never later than the exact deadline,
+so it is safe, but it reads nearly everything as overdue. It also does not know a finding was accepted. The method's own
+clock (start, due date, state) is in each `aydlette-pain` row and counted in `aydlette-summary`.
+
 ## Profiles
 
 One profile is seeded. Copy it under your own `profile_id`, govern it, and name it in the evaluations collector's run
@@ -151,8 +183,8 @@ configuration and the Searches' `profile_id`.
 
 * `aydlette-starter`: the method's global defaults (the combining table that moves the severity band down one step
   for each criticality tier below critical, the scale table by agency count, the severity fallback to a band, no SSVC
-  overlay). It sets θ = 0.10 only so that it runs. The
-  method gives θ no default (REQ-LEV-2), and the rationale says so.
+  overlay) and θ = 0.10, the recommended value. It is the sample profile and is usable as shipped. A provider that
+  governs different values copies it under its own `profile_id` and publishes its own rationale (REQ-LEV-2).
 
 A profile is refused (the Search fails) when θ or its rationale is missing, when it enables half of the SSVC overlay
 (T68), or when its scale mapping does not cover every level the rules publish (T19).
