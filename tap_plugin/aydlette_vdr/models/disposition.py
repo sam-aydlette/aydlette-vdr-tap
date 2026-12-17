@@ -2,6 +2,8 @@
 
 from typing import Any, ClassVar
 
+from django.db import models
+
 from tap_grid.models import BaseModel
 
 from ..method.evaluate import KINDS
@@ -44,6 +46,8 @@ class Disposition(BaseModel):
         "pain_after": c.enum("N0", "N1", "N2", "N3", "N4", "N5"),
         "vex_source": c.OPT_STR,
         "vex_statement_key": c.OPT_STR,
+        "basis_version": c.OPT_STR,
+        "basis_senders": {"type": ["array", "null"], "items": {"type": "string"}, "uniqueItems": True},
     }
     FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = c.validation(FIELD_CRUD_SCHEMA)
     CREATE_REQUIRED: ClassVar[list[str]] = ["source", "disposition_key", "kind"]
@@ -64,6 +68,16 @@ class Disposition(BaseModel):
     vex_source = c.opt_char(128, "A false positive's VEX statement, by its source (REQ-DSP-5).")
     vex_statement_key = c.opt_char(
         512, "A false positive's VEX statement, by its key: in force only while that statement holds (T69, T70)."
+    )
+    basis_version = c.opt_char(
+        128, "The package version a narrowing was decided on: void when the deployed version differs (REQ-IRV-9)."
+    )
+    basis_senders = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text="The senders into the component that were public, reachable or undeclared when a narrowing or "
+        "deflection was decided: void when another such sender appears (REQ-IRV-9). Null = not recorded.",
     )
 
     class Meta(BaseModel.Meta):

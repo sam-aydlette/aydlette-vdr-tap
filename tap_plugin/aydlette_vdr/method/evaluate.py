@@ -78,8 +78,8 @@ class Declaration:
     inherited_data: tuple[str, ...] = ()  # set by reconciliation: flags an undeclared flow may carry in (REQ-PAI-5)
     perimeter_backed: bool = False  # set by reconciliation: backs Modified Attack Vector Adjacent
     ingress_authenticated: bool = False  # set by reconciliation: backs Modified Privileges Required Low
-    inherited_tier: str | None = None  # set by reconciliation: a more critical tier along access (REQ-PAI-8)
-    inherited_from: tuple[str, ...] = ()  # set by reconciliation: the components that tier comes from
+    inherited_tier: str | None = None  # set by reconciliation: the tier of what it can act on (REQ-PAI-8)
+    inherited_from: tuple[str, ...] = ()  # set by reconciliation: the components that raised its tier
 
 
 @dataclass(frozen=True)
@@ -109,6 +109,11 @@ class Disposition:
     # not on the grid: withdrawn, or never supplied).
     vex_ref: str | None = None
     vex: VexStatement | None = None
+    # REQ-IRV-9: what a narrowing or deflection rested on when it was decided, recorded once. The package version the
+    # narrowing is about, and the senders into the component that were public, reachable or undeclared (None: not
+    # recorded). The record holds until one of these is contradicted, and through every other change.
+    basis_version: str | None = None
+    basis_senders: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -234,7 +239,7 @@ def declaration_gaps(decl: Declaration | None) -> list[str]:
 
 def classification(decl: Declaration | None) -> tuple[str, str, str]:
     """The criticality tier, the agency scope and the basis: the declaration's, raised by the PII and CUI floor and by
-    inheritance along access, or the fail-safe's for what is missing (REQ-PAI-3, -6, -8)."""
+    what the component can act on, or the fail-safe's for what is missing (REQ-PAI-3, -6, -8)."""
     if decl is None:
         return (
             FAIL_SAFE_CLASSIFICATION["criticality"],
@@ -262,10 +267,7 @@ def classification(decl: Declaration | None) -> tuple[str, str, str]:
         notes.append("PII or CUI makes it critical (REQ-PAI-3)")
     if decl.inherited_tier and tier_rank(decl.inherited_tier) > tier_rank(tier):
         tier = decl.inherited_tier
-        notes.append(
-            f"{tier}, inherited through access from {', '.join(decl.inherited_from)} until its criticality is judged "
-            "(REQ-PAI-8)"
-        )
+        notes.append(f"{tier}: it can act on {', '.join(decl.inherited_from)} (REQ-PAI-8)")
     scope = decl.agency_scope if decl.agency_scope in SCOPES else "many"
     if decl.agency_scope not in SCOPES:
         notes.append("no agency scope declared: read as many (T44)")
@@ -275,10 +277,29 @@ def classification(decl: Declaration | None) -> tuple[str, str, str]:
 # -------------------------------------------------------------------------------------------------------- dispositions
 INCOMPLETE = "incomplete: "
 UNVERIFIED = "UNVERIFIED: "  # a mitigation no observer or re-test has confirmed
+CHANGED = "CHANGED: "  # what a narrowing or deflection rested on has been contradicted
 
 
-def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bool, str]:
-    """Whether a disposition is in force, and why not when it is not (REQ-DSP-1, -2, -5, REQ-LEV-4, REQ-MIT-1, REQ-VD-2).
+def basis_gaps(d: Disposition, finding: Finding) -> list[str]:
+    """What a narrowing or deflection in force cannot be compared with (REQ-IRV-9). The rating holds: nothing shows the
+    decision is wrong. The gap is queued so that someone records what it rests on."""
+    gaps: list[str] = []
+    if d.kind == NARROWING and not d.basis_version:
+        gaps.append("the decision records no package version")
+    elif d.kind == NARROWING and not finding.deployed_version:
+        gaps.append("the deployed package version is not known")
+    if d.kind in (NARROWING, DEFLECTION) and d.basis_senders is None:
+        gaps.append("the decision records no senders")
+    return gaps
+
+
+def disposition_state(d: Disposition, finding: Finding, today: date, senders: tuple[str, ...] = ()) -> tuple[bool, str]:
+    """Whether a disposition is in force, and why not when it is not (REQ-DSP-1, -2, -5, REQ-LEV-4, REQ-MIT-1, REQ-VD-2,
+    REQ-IRV-9).
+
+    A narrowing or deflection is void when what it rested on is contradicted, and only then: the package the narrowing
+    is about is at another version, or a sender in `senders` (public, reachable or undeclared) feeds the component and
+    did not when it was decided. A rebuild at the same version, an internal sender and a removed sender change nothing.
 
     Every kind needs the reason, who decided and when (REQ-DSP-1; REQ-LEV-4 for an override). A record missing any of
     them is published with "not recorded" but is not in force, and a decision dated after today has not been made yet.
@@ -318,6 +339,19 @@ def disposition_state(d: Disposition, finding: Finding, today: date) -> tuple[bo
         if finding.deployed_version not in s.versions:
             covered = ", ".join(s.versions) or "no version"
             return False, f"the VEX statement covers {covered}, not the deployed version (T69)"
+    if d.kind == NARROWING and d.basis_version and finding.deployed_version:
+        if d.basis_version != finding.deployed_version:
+            return False, (
+                f"{CHANGED}the package is at version {finding.deployed_version}, and the decision was made on "
+                f"{d.basis_version} (REQ-IRV-9)"
+            )
+    if d.kind in (NARROWING, DEFLECTION) and d.basis_senders is not None:
+        new = sorted(set(senders) - set(d.basis_senders))
+        if new:
+            return False, (
+                f"{CHANGED}{', '.join(new)} now sends to the component and is public, reachable or undeclared; it did "
+                "not when this was decided (REQ-IRV-9)"
+            )
     return True, "in force"
 
 
@@ -652,10 +686,13 @@ def evaluate(
     feed_gaps: tuple[str, ...] = (),
     evaluation_window_hours: int | None = None,
     observed: str | None = None,
+    exposing_senders: tuple[str, ...] = (),
 ) -> Evaluation:
     """Evaluate one finding. `timeframe_hours(pain, column)` returns hours or None (no timeframe, as for N1);
     `profile` is a validated profile. `top_level` is the scale's highest level, for G2. A configuration finding
-    (`finding.check_id` set) reads its `check_record` and the `chain` its precondition is checked against."""
+    (`finding.check_id` set) reads its `check_record` and the `chain` its precondition is checked against.
+    `exposing_senders` are the senders into the finding's components that are public, reachable or undeclared
+    (`reconcile.exposing_senders`), which a narrowing or deflection is compared with."""
     today = now.date()
     decl = merge_declarations(decls)
     resolved = decl is not None
@@ -665,15 +702,40 @@ def evaluate(
     in_force: dict[str, Disposition] = {}
     records = []
     for d in dispositions:
-        ok, why = disposition_state(d, finding, today)
+        ok, why = disposition_state(d, finding, today, exposing_senders)
         records.append({
             "id": d.disposition_id, "kind": d.kind, "in_force": ok, "state": why,
             "reason": d.reason or NOT_RECORDED, "decided_by": d.decided_by or NOT_RECORDED,
             "decided_on": d.decided_on.isoformat() if d.decided_on else NOT_RECORDED,
             "review_by": d.review_by.isoformat() if d.review_by else NOT_RECORDED,
+            **({"basis_version": d.basis_version or NOT_RECORDED,
+                "basis_senders": NOT_RECORDED if d.basis_senders is None else list(d.basis_senders)}
+               if d.kind in (NARROWING, DEFLECTION) else {}),
         })  # fmt: skip
         if ok:
             in_force.setdefault(d.kind, d)
+            gaps = basis_gaps(d, finding)
+            if gaps:
+                queue.append(
+                    {
+                        "kind": "re-confirm",
+                        "subject": d.disposition_id,
+                        "opened_at": opened,
+                        "why": "; ".join(gaps) + ": the rating holds, but a change that matters could not be seen",
+                        "options": "record the package version and the public senders the decision rests on",
+                    }
+                )
+        elif why.startswith(CHANGED):
+            queue.append(
+                {
+                    "kind": "disposition-changed",
+                    "subject": d.disposition_id,
+                    "opened_at": opened,
+                    "why": why.removeprefix(CHANGED),
+                    "options": "re-assess the decision and record what it now rests on, or let the finding return to "
+                    "evaluation",
+                }
+            )
         elif why.startswith(UNVERIFIED):
             queue.append(
                 {

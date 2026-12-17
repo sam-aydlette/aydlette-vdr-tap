@@ -37,10 +37,11 @@ configuration finding's precondition is checked against (REQ-LEV-11, `upstream`)
 holders: from the declared flows into a component and its fresh flow observations, where a flow observation with
 `path_found` false and no sender says the observer looked and found none. A component with neither has senders nobody
 can name, so a network precondition on it cannot be resolved. Reconciliation reads access observations for one thing:
-criticality follows access both ways (REQ-PAI-8). A component whose criticality no one has judged takes the tier of a
-more critical declared component that holds access to it, or that it holds access to, and is queued until judged. It
-takes the neighbour's own tier, not one the neighbour inherited, so criticality moves one step and does not spread
-across the whole access graph. A holder with no declaration has no tier to give.
+criticality follows reach (REQ-PAI-8). A holder can act on what it holds access to, so a component is at least as
+critical as every declared component it can act on, directly or through other components. Being acted on raises
+nothing. A declared tier can sit above that floor and never below it, whoever judged it; a raised component whose
+criticality no one has judged is queued. A component with no declaration has no tier to give, but access through it
+still counts.
 
 What reconciliation backs, for the environmental vector (method/evaluate.py, `environmental`):
 
@@ -182,12 +183,22 @@ def reconcile(
         declared_into.setdefault(f.target, []).append(f)
     declared_pairs = {(f.source, f.target) for f in flows}
 
-    # Access, both ways (REQ-PAI-8): who holds access to each component, and what each component holds access to.
-    neighbours: dict[str, set[str]] = {}
+    # What each component can act on (REQ-PAI-8): a holder of access can act on the component it holds access to.
+    acts_on: dict[str, set[str]] = {}
     for o in observations:
         if o.kind == ACCESS and o.path_found and o.source and fresh(o) and o.source != o.target:
-            neighbours.setdefault(o.target, set()).add(o.source)
-            neighbours.setdefault(o.source, set()).add(o.target)
+            acts_on.setdefault(o.source, set()).add(o.target)
+
+    def can_act_on(component: str) -> set[str]:
+        """Everything `component` can act on, through every step."""
+        found: set[str] = set()
+        todo = [component]
+        while todo:
+            for nxt in acts_on.get(todo.pop(), ()):
+                if nxt != component and nxt not in found:
+                    found.add(nxt)
+                    todo.append(nxt)
+        return found
 
     observed_any: dict[str, bool] = {t: any(o.path_found for o in os_ if fresh(o)) for t, os_ in paths.items()}
 
@@ -301,27 +312,28 @@ def reconcile(
             for o in ingress.get(cid, [])
         ]  # fmt: skip
 
-        # Criticality along access (REQ-PAI-8): only while no one has judged this component's criticality. Merged
-        # declarations join their judges, so one unjudged declaration among several leaves it unjudged.
-        judged = decl.criticality_judged_by
-        if not judged or NOT_RECORDED in judged:
-            mine_tier = own_tier(decl)
-            above = {
-                n: own_tier(declarations[n])
-                for n in neighbours.get(cid, ())
-                if n in declarations and tier_rank(own_tier(declarations[n])) > tier_rank(mine_tier)
-            }
-            if above:
-                top = max(above.values(), key=tier_rank)
-                st.inherited_tier = top
-                st.inherited_from = tuple(sorted(n for n, t in above.items() if t == top))
+        # Criticality follows reach (REQ-PAI-8): at least as critical as everything this component can act on. The
+        # floor holds whoever judged the tier; only a component no one has judged is queued. Merged declarations join
+        # their judges, so one unjudged declaration among several leaves it unjudged.
+        mine_tier = own_tier(decl)
+        above = {
+            n: own_tier(declarations[n])
+            for n in can_act_on(cid)
+            if n in declarations and tier_rank(own_tier(declarations[n])) > tier_rank(mine_tier)
+        }
+        if above:
+            top = max(above.values(), key=tier_rank)
+            st.inherited_tier = top
+            st.inherited_from = tuple(sorted(n for n, t in above.items() if t == top))
+            judged = decl.criticality_judged_by
+            if not judged or NOT_RECORDED in judged:
                 st.queue.append(
                     {
                         "kind": "inherited-criticality",
                         "subject": cid,
                         "opened_at": opened,
-                        "why": f"declared {decl.criticality or 'no tier'}, but access links it to "
-                        f"{', '.join(st.inherited_from)} ({top}); rated {top} until its criticality is judged",
+                        "why": f"declared {decl.criticality or 'no tier'}, but it can act on "
+                        f"{', '.join(st.inherited_from)} ({top}); rated {top}, and no one has judged its criticality",
                         "options": "judge its criticality and name who judged it, or remove the access",
                     }
                 )
@@ -388,13 +400,12 @@ def observed_intents(
     now: datetime,
     freshness_hours: int = MAX_FRESHNESS_HOURS,
 ) -> dict[str, str]:
-    """The exposure the fresh observations show for each component in `targets` that nothing declares.
+    """The exposure the fresh observations show for each component in `targets` that nothing declares (REQ-IRV-1).
 
-    The same reading as a declared component's suggested intent: a path any fresh observer found is public-edge; no
-    path, by a fresh inside-out observer, is public-backed when a reachable component feeds it and internal otherwise.
-    A component with no fresh answer is absent, and so is one with only an outside-in "no path": a probe that got no
-    answer does not show there is no way in. The result stands in for the missing declaration when a finding is rated;
-    it is never written as one."""
+    A path any fresh observer found is public-edge. A flow from a reachable component, declared or observed, is
+    public-backed. No path is internal only when both observers cover the component and neither found one: a single
+    observer's silence does not show there is no way in. Anything else is absent, and the caller reads that as
+    reachable. The result stands in for the missing declaration when a finding is rated; it is never written as one."""
     window = timedelta(hours=min(freshness_hours, MAX_FRESHNESS_HOURS))
     paths: dict[str, list[Observation]] = {}
     for o in observations:
@@ -407,16 +418,39 @@ def observed_intents(
 
     out: dict[str, str] = {}
     for t in targets:
-        if t in declarations or t not in paths:
+        if t in declarations:
             continue
-        if seen[t]:
+        fed = any(f.target == t and reachable(f.source) for f in flows) or any(
+            o.kind == FLOW and o.target == t and o.path_found and reachable(o.source) for o in observations
+        )
+        if seen.get(t):
             out[t] = "public-edge"
-        elif any(o.observer == INSIDE_OUT for o in paths[t]):
-            fed = any(f.target == t and reachable(f.source) for f in flows) or any(
-                o.kind == FLOW and o.target == t and o.path_found and reachable(o.source) for o in observations
-            )
-            out[t] = "public-backed" if fed else "internal"
+        elif fed:
+            out[t] = "public-backed"
+        elif {INSIDE_OUT, OUTSIDE_IN} <= {o.observer for o in paths.get(t, ())}:
+            out[t] = "internal"
     return out
+
+
+def exposing_senders(
+    components: Iterable[str],
+    declarations: dict[str, Declaration],
+    observations: list[Observation],
+    flows: list[Flow],
+    *,
+    now: datetime,
+    freshness_hours: int = MAX_FRESHNESS_HOURS,
+) -> tuple[str, ...]:
+    """The senders into `components` that could bring an internet payload with them: a sender declared public, one a
+    fresh observer found a path to, or one nothing declares. A narrowing or deflection is compared with these and no
+    others (REQ-IRV-9), so an internal sender, a removed sender or a fresh sweep never reopens a rating."""
+    mine = set(components)
+    window = timedelta(hours=min(freshness_hours, MAX_FRESHNESS_HOURS))
+    live = [o for o in observations if _fresh(o.observed_at, now, window)]
+    seen = {o.target for o in live if o.kind == INTERNET_PATH and o.path_found}
+    senders = {f.source for f in flows if f.target in mine}
+    senders |= {o.source for o in live if o.kind == FLOW and o.path_found and o.source and o.target in mine}
+    return tuple(sorted(s for s in senders - mine if s not in declarations or _public(declarations[s]) or s in seen))
 
 
 def upstream(acc: Access, precondition: str | None, components: tuple[str, ...]) -> tuple[str, ...] | None:

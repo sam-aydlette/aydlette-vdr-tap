@@ -37,6 +37,15 @@ Before any finding is evaluated, each declared component's intent is reconciled 
 | public-edge | consistent | over-declared: queued, findings stay IRV |
 | public-backed | undeclared exposure: a backed component has no direct path (G4) | consistent if a declared flow from a public component feeds it; otherwise over-declared |
 
+A component nothing declares is rated on the observations alone and stays queued (REQ-IRV-1; T90, T91). A path, or a
+flow from a reachable component, makes it IRV. It is NIRV only when a fresh inside-out and a fresh outside-in
+observation both found no path and no public flow feeds it. With anything less it is IRV, the fail-safe.
+
+Criticality follows reach (REQ-PAI-8). A component is rated at least as critical as every declared component it can act
+on, directly or through other components, read from fresh `access` observations. A declared tier never lowers that
+floor. The rating names the components that raised it, and the component is queued until someone is recorded as having
+judged its criticality.
+
 Flows: an undeclared observed flow from a public component into an internal one is undeclared exposure (REQ-IRV-8);
 other undeclared flows are queued, and the receiver inherits the sender's data flags until someone decides (T47). A
 declared flow that carries a flag the receiver lacks, or states neither its contents nor a metadata reason, fails G5.
@@ -44,6 +53,22 @@ Observers must have looked within `observer_freshness_hours` (at most 24): insid
 too for public-edge ones, or G7 fails. An observation dated after the evaluation instant is not fresh. G7 also fails
 for every finding when the shared feeds are missing or stale: no advisory carries a prediction date, the newest is older
 than `feed_max_age_hours` (default 48), or no advisory was read against the KEV catalog (T52).
+
+## When a disposition lapses
+
+A rating stays as decided until the claim it rests on is contradicted. A narrowing or deflection records the package
+version it was decided on (`basis_version`) and the senders that could expose the component at the time
+(`basis_senders`).
+
+| Change | Effect |
+|---|---|
+| the deployed version differs from the one a narrowing was decided on | the narrowing is void in the same run; queued as `disposition-changed` |
+| a new sender into the component is public, observed reachable or undeclared | the narrowing or deflection is void in the same run; queued as `disposition-changed` |
+| a new build of the same version, a new internal sender, a sender removed | none |
+| the basis was never recorded, or the deployed version is unknown | the rating holds; queued as `re-confirm` |
+
+The review date is the backstop for everything else. This reads REQ-IRV-9 narrowly, on purpose: only a change toward
+more exposure reopens a decision.
 
 ## The environmental vector
 
@@ -119,7 +144,7 @@ register that cannot be read fails the run and changes nothing. Run the collecto
   G5, G7, queue items, whether it is publicly exposed, and the intent the observations alone suggest (never used as a
   declaration).
 * `aydlette-summary`: the same evaluation, aggregated: counts by rating, column, group and state, the gates, the decision
-  queue with its rates (REQ-QUE-1), and the number of findings the public tier withholds (REQ-PUB-4).
+  queue with each kind's rate against its own denominator (REQ-QUE-1), and the number of findings the public tier withholds (REQ-PUB-4).
 * `aydlette-coverage`: whether the environment gives the method what it needs. Without a prerequisite the method takes
   the worst case, fails a gate or queues a decision. Its answer is still correct, but pessimistic. One row per
   prerequisite gives what it applies to, how much has it, the items missing it, and what the method does without it:

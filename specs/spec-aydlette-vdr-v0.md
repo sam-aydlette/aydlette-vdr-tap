@@ -18,7 +18,7 @@ FedRAMP's VDR rules turn on three answers per finding: is it reachable from the 
 The method is the paper's; this plugin is one implementation of it. The pure core (`method/`) has no TAP or Django import, so the Appendix B conformance tests run on it directly and a provider can run it outside TAP.
 
 **Provenance markers.**
-- *Documented:* Appendix A (requirements) and Appendix B (conformance tests) of the paper, as published at samaydlette.com commit `4092978` (2026-12-15). Requirement text below is quoted from it.
+- *Documented:* Appendix A (requirements) and Appendix B (conformance tests) of the paper, as published at samaydlette.com commit `b3b8747` (2026-12-16). Requirement text below is quoted from it.
 - *Observed:* the r20x TAP session running samaydlette.com's aws_core sweep (2026-11-18 and 2026-11-19).
 - *Designed:* the plugin's own features (Searches, the fedramp_20x_vdr bridge, coverage).
 
@@ -34,7 +34,7 @@ The method is the paper's; this plugin is one implementation of it. The pure cor
 
 ## Reading This Spec
 
-Each requirement groups the paper's requirements for one part of the method. Its acceptance criteria are the paper's Appendix B tests (`T1` to `T89`) and, where no Appendix B test covers a requirement, a criterion named for that requirement. An acceptance criterion's status is `Implemented` only when a test cites it with `@pytest.mark.spec`. `In Development` means built but not yet tested, `Backlog` means not built, and `Proposed` means a human act or a live drill rather than a unit test. A requirement is `Implemented` only when all its criteria are.
+Each requirement groups the paper's requirements for one part of the method. Its acceptance criteria are the paper's Appendix B tests (`T1` to `T91`) and, where no Appendix B test covers a requirement, a criterion named for that requirement. An acceptance criterion's status is `Implemented` only when a test cites it with `@pytest.mark.spec`. `In Development` means built but not yet tested, `Backlog` means not built, and `Proposed` means a human act or a live drill rather than a unit test. A requirement is `Implemented` only when all its criteria are.
 
 ## Requirements
 
@@ -44,7 +44,7 @@ Each requirement groups the paper's requirements for one part of the method. Its
 | req-aydlette-vdr-sources | [One Finding Stream](#one-finding-stream) | In Development | Every open compliance finding is evaluated, with or without a CVE; SDR entries and control-statement findings are not built. |
 | req-aydlette-vdr-declarations | [Component Declarations](#component-declarations) | In Development | Exposure intent, data classification, criticality tier and agency scope per component, with who decided; no defaults. |
 | req-aydlette-vdr-reconcile | [Reconciliation](#reconciliation) | Implemented | Figure 6: declared intent and flows against what the observers saw; G4, G5 and G7; flows carry classification. |
-| req-aydlette-vdr-irv | [Internet Reachability](#internet-reachability) | In Development | Figure 5: unresolved is IRV unless fresh observations show no path; narrowing and tested deflection lower it; nothing else does. |
+| req-aydlette-vdr-irv | [Internet Reachability](#internet-reachability) | In Development | Figure 5: an undeclared component is IRV unless both observers cover it and find no path; narrowing and tested deflection lower it until what they rest on is contradicted. |
 | req-aydlette-vdr-lev | [Likely Exploitability](#likely-exploitability) | In Development | Figure 7 and the SSVC overlay, first match deciding; θ governed; overrides only by disposition. |
 | req-aydlette-vdr-env | [The Environmental Vector](#the-environmental-vector) | Implemented | CVSS Environmental metrics set only where reconciliation backs them, before anything reads the vector. |
 | req-aydlette-vdr-pain | [Impact (PAIN)](#impact-pain) | In Development | Three layers: inputs, a governed combining function, a governed mapping onto the rules' scale. |
@@ -125,7 +125,7 @@ A `aydlette_vdr__declaration` stamps a component's node with its exposure intent
 
 #### From the paper
 
-- **REQ-IRV-1**: Every inventory component MUST declare exposure_intent as public-edge, public-backed or internal, with a one-sentence rationale. There is no default.
+- **REQ-IRV-1**: Every inventory component MUST declare exposure_intent as public-edge, public-backed or internal, with a one-sentence rationale, on the component, on its template, or through a published default for its type. A component with no declaration MUST be evaluated by observed reachability, MUST be IRV when no observer covers it, and MUST be queued.
 - **REQ-IRV-7**: A resource created from a template MUST carry the template’s identifier and MUST inherit its exposure intent, classification and flows. A resource with neither a template identifier nor an exact match MUST be unresolved.
 - **REQ-IRV-13**: Every component MUST publish whether it is publicly exposed, derived from its exposure intent: yes for public-edge, no otherwise.
 - **REQ-PAI-3**: Every component MUST declare its data classification (public, internal, or one or both of PII and CUI), and SHOULD declare its criticality (critical, high, moderate or low) and its agency scope (none, one or many). A missing data classification MUST fail G5. A missing criticality MUST be treated as critical, and a missing scope as many agencies. A component that holds PII or CUI MUST be rated critical. Each declaration MUST name who classified its data and who judged its criticality. A missing name MUST be published as not recorded.
@@ -188,7 +188,7 @@ Reconciliation compares each declared component with the observations: whether a
 | req-aydlette-vdr-reconcile-15 | Public-backed with no public flow is over-declared | Implemented | REQ-IRV-4: A public-backed component with no path and no declared flow from a public component is over-declared. | `test_public_backed_without_a_public_flow_is_over_declared` |
 | req-aydlette-vdr-reconcile-16 | A suggestion never replaces a declaration | Implemented | REQ-IRV-1: The intent the observations suggest is published beside the declaration and never used as one. | `test_suggested_intent_never_replaces_the_declaration`, `test_suggests_public_backed_for_a_component_fed_by_a_reachable_one` |
 | req-aydlette-vdr-reconcile-17 | An observation dated after the evaluation is not fresh | Implemented | REQ-IRV-3: An observation is fresh only when it was made within the window before the evaluation instant. One dated after it is published with `fresh` false: it neither covers the component (G7) nor backs its perimeter, and an evaluation of a past instant ignores evidence gathered later. | `test_an_observation_dated_after_now_is_not_fresh`, `test_an_evaluation_in_the_past_ignores_later_evidence` |
-| req-aydlette-vdr-reconcile-18 | The observers answer for an undeclared component | Implemented | Beyond the paper: for a component nothing declares, a path any fresh observer found reads public-edge; no path by a fresh inside-out observer reads public-backed when a reachable component feeds it and internal otherwise; an outside-in "no path" alone, a stale answer and no answer read nothing. The reading is never written as a declaration. | `test_the_observers_answer_for_a_component_nothing_declares` |
+| req-aydlette-vdr-reconcile-18 | The observers answer for an undeclared component | Implemented | REQ-IRV-1: for a component nothing declares, a path any fresh observer found reads public-edge; a flow from a reachable component reads public-backed; no path reads internal only when a fresh inside-out and a fresh outside-in observation both cover it. One observer's "no path" alone, a stale answer and no answer read nothing, which the method rates as reachable. The reading is never written as a declaration. | `test_the_observers_answer_for_a_component_nothing_declares` |
 
 ### Internet Reachability
 ----
@@ -196,12 +196,14 @@ RID: `req-aydlette-vdr-irv`
 
 Status: `In Development`
 
-A finding resolves to a component by the grid's own edges (`CARRIES_COMPLIANCE_FINDING`, else fedramp_20x_vdr's reach for package findings). An unresolved finding takes the fail-safe classification and is queued. It is IRV unless nothing declares its component and the fresh observations of every carrier show no path: then it is NIRV, with a basis that says nothing is declared (beyond the paper; REQ-IRV-6 reads it as IRV). A finding on a public component is NIRV only with a narrowing record or a deflection verified by an outside-in triggering-payload test.
+A finding resolves to a component by the grid's own edges (`CARRIES_COMPLIANCE_FINDING`, else fedramp_20x_vdr's reach for package findings). An unresolved finding takes the fail-safe classification and is queued. Where nothing declares its component, it takes the reachability the observers find (REQ-IRV-1): IRV when either finds a path or a reachable component feeds it, NIRV when both observers cover every carrier and find none, and IRV when they do not. The basis says nothing is declared, and no gate fails for it. A finding on a public component is NIRV only with a narrowing record or a deflection verified by an outside-in triggering-payload test.
+
+A narrowing or deflection holds until what it rests on is contradicted, and through every other change, so a rating does not reopen for a change that cannot matter. The record carries its basis, recorded once when it is decided: the package version a narrowing is about (`basis_version`) and the senders into the component that were public, reachable by observation or undeclared (`basis_senders`). The narrowing is void when the deployed package version differs. Either is void when another such sender now feeds the component. A rebuild at the same version, a new internal sender, a removed sender and a fresh sweep change nothing. A record with no basis holds and is queued (`re-confirm`). This is narrower than REQ-IRV-9's letter ("MUST lapse when the artifact or the component’s flows change") until the paper says the same. A mitigation rests on its re-test (`tested`), not on the senders.
 
 #### From the paper
 
 - **REQ-IRV-5** (beyond CR26): A finding on a public component MAY be NIRV only with a recorded, vulnerability-specific deflection verified by an outside-in triggering-payload test, or with a narrowing record (REQ-IRV-9).
-- **REQ-IRV-6** (beyond CR26): Findings MUST resolve to one component, or to an SDR entry, by exact match on a shared identifier. Unresolved findings MUST be IRV, rated with the fail-safe classification, and queued.
+- **REQ-IRV-6** (beyond CR26): Each finding MUST resolve to a component, or to an SDR entry, by exact match on a shared identifier. A result that matches several components MUST become one finding per component, grouped and evaluated at its most exposed member. Unresolved findings MUST be IRV, rated with the fail-safe classification, and queued.
 - **REQ-IRV-9**: A finding on a public component MAY be narrowed to NIRV by a disposition record whose evidence shows the trigger is off the payload path. The record MUST be published and MUST lapse when the artifact or the component’s flows change.
 - **REQ-IRV-10**: A change of exposure intent toward more exposure MUST be evaluated as a potential significant change (SCN-CSO-EVA).
 - **REQ-IRV-12**: The inside-out observer SHOULD re-evaluate on cloud change events, with the scheduled sweep as backstop.
@@ -217,12 +219,17 @@ A finding resolves to a component by the grid's own edges (`CARRIES_COMPLIANCE_F
 | req-aydlette-vdr-irv-1 | Unresolved is IRV, fail-safe and queued | Implemented | T7: A finding that matches no inventory identifier exactly is unresolved, IRV, at the fail-safe classification, and queued. | `test_t7_t38_unresolved_is_irv_fail_safe_and_queued` |
 | req-aydlette-vdr-irv-2 | A short-lived resource with no match is unresolved | Implemented | T38: A resource with neither a template label nor an exact match is unresolved, IRV, fail-safe, queued. | `test_t7_t38_unresolved_is_irv_fail_safe_and_queued` |
 | req-aydlette-vdr-irv-3 | Narrowing makes a public finding NIRV | Implemented | T40: A narrowing record makes a finding on a public component NIRV. | The other half of T40, a new build voiding the record, is the next row. |
-| req-aydlette-vdr-irv-4 | A new build voids a narrowing | Backlog | T40: A new build of the artifact voids the narrowing record (REQ-IRV-9). | The disposition has no artifact identity to compare yet. |
+| req-aydlette-vdr-irv-4 | A changed package voids a narrowing | Implemented | T40, REQ-IRV-9: A narrowing is void when the deployed version of the package it is about differs from the version it was decided on, and is queued (`disposition-changed`). A new build at the same version leaves it in force. | `test_t40_a_narrowing_holds_across_rebuilds_and_is_void_when_its_package_changes` |
 | req-aydlette-vdr-irv-5 | Deflection counts only when tested | Implemented | REQ-IRV-5: A deflection lowers IRV only when an outside-in triggering-payload test verified it. | `test_deflection_counts_only_when_tested` |
 | req-aydlette-vdr-irv-6 | More exposure is a significant change | Backlog | T41: A change moving a component from internal to public-edge records a significant-change evaluation (REQ-IRV-10). | Needs declaration history. |
 | req-aydlette-vdr-irv-7 | Re-evaluate on change events | Backlog | REQ-IRV-12: The inside-out observer re-evaluates on cloud change events, with the sweep as backstop. | SHOULD. The adapters run on a schedule today. |
 | req-aydlette-vdr-irv-8 | One finding per component, grouped | Implemented | REQ-IRV-6 and the resolution section: "A scanner result that matches several components becomes one finding per component. The findings are grouped, as VER-EVA-GRV allows, and the group is evaluated at its most exposed member." Each member gets its own row naming the group; the bridge backs the group's unreachability only when every member's reconciliation backs it. | `test_a_finding_on_two_components_is_one_finding_per_component_evaluated_at_the_most_exposed` (grid), `test_a_group_is_backed_only_when_every_member_is` |
-| req-aydlette-vdr-irv-9 | Nothing declared reads the observers | Implemented | Beyond the paper, and a departure from REQ-IRV-6 and REQ-IRV-1 until the paper says the same: a finding whose component nothing declares takes its reachability from the fresh observations of its carriers. No path observed is NIRV; an observed path, or a reachable component feeding it, is IRV; no fresh answer on any carrier is the fail-safe. The basis says nothing is declared. The finding stays unresolved, queued and at the fail-safe classification, and a declaration is never overridden by an observation. | `test_nothing_declared_reads_the_observers_for_reachability_and_nothing_else`, `test_a_finding_on_an_undeclared_host_is_rated_on_what_the_observers_saw` (grid) |
+| req-aydlette-vdr-irv-9 | Nothing declared reads the observers | Implemented | REQ-IRV-1: a finding whose component nothing declares takes its reachability from the fresh observations of its carriers. No path found by both observers is NIRV; an observed path, or a reachable component feeding it, is IRV; anything less on any carrier is the fail-safe. The basis says nothing is declared. The finding stays unresolved, queued and at the fail-safe classification, and a declaration is never overridden by an observation. | `test_nothing_declared_reads_the_observers_for_reachability_and_nothing_else`, `test_a_finding_on_an_undeclared_host_is_rated_on_what_the_observers_saw` (grid) |
+| req-aydlette-vdr-irv-10 | An undeclared component with a path is IRV by observation | Implemented | T90: A flaw on a component with no exposure declaration on itself, its template or its type. The inside-out observer finds an ingress rule that admits any source. Then: IRV, by observation. Queued for its owner to declare. The deploy does not fail. | `test_t90_t91_an_undeclared_component_is_rated_by_observation_queued_and_fails_no_gate`, `test_the_observers_answer_for_a_component_nothing_declares`. Declarations on a template are the adapter's `Component` tag; defaults by type are not built. |
+| req-aydlette-vdr-irv-11 | An undeclared component both observers clear is NIRV | Implemented | T91: The same component, after the rule is removed. Both observers cover it and find no path, and no observed flow from a public component reaches it. Then: NIRV, by observation. Still queued. | `test_t90_t91_an_undeclared_component_is_rated_by_observation_queued_and_fails_no_gate`, `test_the_observers_answer_for_a_component_nothing_declares` |
+| req-aydlette-vdr-irv-12 | Which senders can reopen a decision | Implemented | REQ-IRV-9: The senders a narrowing or deflection is compared with are those into the finding's components that are declared public, reached by a fresh observer, or undeclared, from declared flows and fresh flow observations. A sender declared internal that no observer reaches is never one. | `test_only_a_sender_that_could_bring_an_internet_payload_is_an_exposing_sender` |
+| req-aydlette-vdr-irv-13 | A new public sender voids a narrowing or deflection | Implemented | REQ-IRV-9: A narrowing or deflection is void, and queued (`disposition-changed`), when a sender that is public, reachable or undeclared feeds the component and is not among the senders recorded at the decision. A sender that went away changes nothing, and a mitigation holds while its re-test passes. | `test_a_new_public_sender_voids_a_narrowing_or_deflection_and_no_other_flow_change_does`, `test_a_narrowing_on_the_grid_holds_until_its_version_or_its_public_senders_change` (grid) |
+| req-aydlette-vdr-irv-14 | A decision with no recorded basis holds and is queued | Implemented | Beyond the paper: a narrowing with no recorded package version or senders, or on a finding whose deployed version is unknown, and a deflection with no recorded senders, stay in force, publish the basis as not recorded, and are queued (`re-confirm`). Nothing contradicts the decision, so the rating holds. | `test_a_decision_with_no_recorded_basis_holds_and_is_queued_to_re_confirm` |
 
 ### Likely Exploitability
 ----
@@ -328,7 +335,7 @@ RID: `req-aydlette-vdr-pain`
 
 Status: `In Development`
 
-The rating combines the CVSS base score's severity band (Low, Medium, High, Critical; else the scanner's severity, else Critical) with the component's criticality tier, through a governed combining table that by default moves the band down one step for each tier below critical, and places the result on the rules' scale by agency count (none is N0). A component holding PII or CUI is critical, and a component whose criticality no one has judged takes the tier of a more critical component it shares access with, and is queued (REQ-PAI-8). A false positive in force is not rated, and a fully mitigated finding is the scale's lowest level. The vocabulary and the default tables are global; a profile's deviations are published.
+The rating combines the CVSS base score's severity band (Low, Medium, High, Critical; else the scanner's severity, else Critical) with the component's criticality tier, through a governed combining table that by default moves the band down one step for each tier below critical, and places the result on the rules' scale by agency count (none is N0). A component holding PII or CUI is critical, and a component is at least as critical as every component it can act on, through every step of access; a declared tier never lowers that, and a raised component whose criticality no one has judged is queued (REQ-PAI-8). A false positive in force is not rated, and a fully mitigated finding is the scale's lowest level. The vocabulary and the default tables are global; a profile's deviations are published.
 
 #### From the paper
 
@@ -337,7 +344,7 @@ The rating combines the CVSS base score's severity band (Low, Medium, High, Crit
 - **REQ-PAI-4**: The classification vocabulary, the default combining table and the default scale mapping MUST be global. A provider that deviates from any of them MUST publish the deviation.
 - **REQ-PAI-6**: The fail-safe classification MUST be PII, CUI, critical and many agencies.
 - **REQ-PAI-7**: The severity band MUST be read from the CVSS base score. Where there is no score, the published fallback from the scanner’s severity MUST set the band. Where neither exists, the band MUST be Critical.
-- **REQ-PAI-8**: A component that a more critical component holds access to, or that holds access to a more critical component, MUST be rated at that component’s criticality until a declaration names who judged its criticality. Until then it MUST be queued, and each rating on it MUST name the component it inherited from.
+- **REQ-PAI-8** (beyond CR26): A component MUST be rated at least as critical as every component it can act on, directly or through other components. A declared tier MUST NOT lower it below that floor. Each rating MUST name the components that raised its tier, and a component the floor raises MUST be queued until a declaration names who judged its criticality.
 
 #### Implementation
 
@@ -360,10 +367,11 @@ The rating combines the CVSS base score's severity band (Low, Medium, High, Crit
 | req-aydlette-vdr-pain-11 | No agency is N0 | Implemented | T84: A component declared to serve no agency; a flaw with a 9.8 base score. Then: N0. | `test_t84_a_component_serving_no_agency_is_n0_with_no_deadline` |
 | req-aydlette-vdr-pain-12 | No criticality is critical | Implemented | T85: A component with no declared criticality. Then: Rated as critical. | `test_t85_no_declared_criticality_is_rated_critical` |
 | req-aydlette-vdr-pain-13 | A false positive is not rated | Implemented | T86: A finding with a false-positive disposition in force. Then: Not rated. | `test_t86_a_false_positive_is_not_rated` |
-| req-aydlette-vdr-pain-14 | A held component inherits | Implemented | T87: A flaw on a role declared low criticality, whose criticality no one has judged. A critical function holds access to the role. Then: Queued. Rated as critical, and the rating names the function. The tier moves one step, from a declared neighbour's own tier, over fresh access observations. | `test_t87_a_role_a_critical_function_holds_is_rated_critical_and_queued`, `test_criticality_moves_one_step_and_stale_or_undeclared_access_gives_none` |
-| req-aydlette-vdr-pain-15 | A judged tier stands | Implemented | T88: The same flaw and role, after a declaration names who judged the role low criticality. Then: Rated as low criticality. Not queued. | `test_t88_a_judged_tier_stands_and_is_not_queued` |
-| req-aydlette-vdr-pain-16 | A holder inherits | Implemented | T89: A flaw on a build job declared low criticality, whose criticality no one has judged. The job holds access to a role declared critical. Then: Queued. Rated as critical, and the rating names the role. | `test_t89_a_build_job_holding_a_critical_role_is_rated_critical` |
-| req-aydlette-vdr-pain-17 | Inheritance on the grid | Implemented | REQ-PAI-8: Through the Search, a role a critical function holds is rated critical and queued; one whose criticality was judged keeps its tier. | `test_criticality_follows_access_through_the_search` |
+| req-aydlette-vdr-pain-14 | Being acted on raises nothing | Implemented | T87: A flaw on a role declared low criticality, whose criticality no one has judged. A critical function holds access to the role, and the role can act on nothing more critical. Then: Rated as low criticality. Not queued. | `test_t87_a_role_a_critical_function_uses_keeps_its_own_tier` |
+| req-aydlette-vdr-pain-15 | A judged tier never sits below the floor | Implemented | T88: A flaw on a build job, after a declaration names who judged it low criticality. The job holds access to a role declared critical. Then: Rated as critical, and the rating names the role. Not queued. | `test_t88_a_judged_tier_never_sits_below_what_the_component_can_act_on` |
+| req-aydlette-vdr-pain-16 | An unjudged holder is raised and queued | Implemented | T89: A flaw on a build job declared low criticality, whose criticality no one has judged. The job holds access to a role declared critical. Then: Queued. Rated as critical, and the rating names the role. | `test_t89_a_build_job_holding_a_critical_role_is_rated_critical` |
+| req-aydlette-vdr-pain-17 | Criticality follows reach on the grid | Implemented | REQ-PAI-8: Through the Search, a job that can act on a critical function is rated critical, judged or not, and queued only while no one has judged it; a role the function uses keeps its tier. | `test_criticality_follows_reach_through_the_search` |
+| req-aydlette-vdr-pain-18 | Reach runs through every step | Implemented | REQ-PAI-8: "directly or through other components". A component takes the highest own tier among the declared components it can act on over fresh access observations, through any number of holders, declared or not. A target with no declaration has no tier to give, and a cycle of access ends. | `test_criticality_follows_reach_through_every_step_and_only_fresh_declared_access_counts` |
 
 ### The Clock
 ----
@@ -402,14 +410,14 @@ RID: `req-aydlette-vdr-dispositions`
 
 Status: `In Development`
 
-A disposition records what a person decided about a finding: false positive, full or partial mitigation, narrowing, deflection, LEV override, vendor dependency, risk acceptance or operational requirement. Each carries its reason, decider, decision date and review date, and is treated as absent once past review. A mitigation must name its control. A vendor-dependency disposition lapses when a fix is available, and an unknown fix state counts as available. A VEX-based false positive must cover the deployed version and a live statement.
+A disposition records what a person decided about a finding: false positive, full or partial mitigation, narrowing, deflection, LEV override, vendor dependency, risk acceptance or operational requirement. Each carries its reason, decider, decision date and review date, and is treated as absent once past review. A mitigation must name its control. A vendor-dependency disposition lapses when a fix is available, and an unknown fix state counts as available. A VEX-based false positive must cover the deployed version and a live statement. A narrowing or deflection carries what it rested on and is void when that is contradicted (req-aydlette-vdr-irv-4, -13).
 
 #### From the paper
 
 - **REQ-DSP-1**: Every disposition MUST carry the shared identifiers, the finding’s status, the reason, decided_by, decided_on and a governed review_by. Unrecorded fields MUST be published as not recorded.
 - **REQ-DSP-2** (beyond CR26): A disposition past review_by MUST be treated as absent.
 - **REQ-DSP-3**: The disposition encoding MUST keep the three distinctions in “What a disposition record must carry”.
-- **REQ-DSP-4** (beyond CR26): A finding MAY be recorded as a false positive only if the reason it is not exploitable lives inside the scanned artifact and the flaw was never exploitable in the offering. Any other non-exploitable finding MUST be recorded as remediated or mitigated. A false positive MUST stay in the vulnerability detail report in a false-positive group with its reason.
+- **REQ-DSP-4** (beyond CR26): A finding MAY be recorded as a false positive only if the reason it is not exploitable lives inside the scanned artifact and the flaw was never exploitable in the offering. Any other non-exploitable finding MUST be recorded as remediated or mitigated. A true finding the provider declines to fix MUST be recorded as an accepted risk, never as a false positive. A false positive MUST stay in the vulnerability detail report in a false-positive group with its reason.
 - **REQ-DSP-5**: A false positive taken from a vendor’s VEX statement MUST name the statement, its source and the product version it covers, and that version MUST be the one deployed. A justification that depends on how the provider deploys or configures the product MUST be recorded as a mitigation. A changed or withdrawn statement MUST void the false positive in the next build.
 - **REQ-MIT-1**: Every mitigation record MUST name its control by inventory identifier.
 - **REQ-MIT-2** (beyond CR26): A change to a named control, or a failed outside-in re-test, MUST void the mitigations that depend on it in the same build. The finding MUST return to its prior evaluation and to the clock it had before the mitigation.
@@ -507,7 +515,7 @@ RID: `req-aydlette-vdr-publication`
 
 Status: `In Development`
 
-Every row carries its decision-queue items (kind, subject, opening time, why a person decides, options), and the summary Search publishes each kind's rate with its denominator and the count of findings the public tier withholds. Publishing itself (signing, FedRAMP report schemas, VEX, the two tiers, the run history and assessor input) happens in the publication pipeline, not in this plugin.
+Every row carries its decision-queue items (kind, subject, opening time, why a person decides, options). The summary Search counts each item once, with reconciliation's own (over-declared components, undeclared flows, raised criticality), and publishes each kind's rate out of what the paper counts it against: findings evaluated, components reconciled, flows checked, or dispositions read. It also publishes the count of findings the public tier withholds. Publishing itself (signing, FedRAMP report schemas, VEX, the two tiers, the run history and assessor input) happens in the publication pipeline, not in this plugin.
 
 #### From the paper
 
@@ -527,7 +535,7 @@ Every row carries its decision-queue items (kind, subject, opening time, why a p
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-aydlette-vdr-publication-1 | Queue items and rates are published | Implemented | REQ-QUE-1: Each queue item has kind, subject, opened_at, why and options; the summary publishes each kind's rate with its denominator. | Queue fields asserted in several tests; rates in `test_the_summary_counts_gates_the_queue_and_the_withheld_tier` (grid) |
+| req-aydlette-vdr-publication-1 | Queue items and rates are published | Implemented | REQ-QUE-1: Each queue item has kind, subject, opened_at, why and options; the summary publishes each kind's rate with its denominator and names the denominator (`out_of`). | Queue fields asserted in several tests; rates in `test_the_summary_counts_gates_the_queue_and_the_withheld_tier` (grid) |
 | req-aydlette-vdr-publication-2 | The public tier withholds open IRV and LEV | In Development | T26: The summary counts open findings that are both IRV and LEV, which the public tier must neither list nor count. | The count is built (`public_tier_withheld`); the tiers themselves are the pipeline's. |
 | req-aydlette-vdr-publication-3 | A missed run is published | Backlog | T73: A scheduled run does not start. Then: A missed run is published for its slot. The history does not show a clean day. | REQ-PUB-5: the pipeline's run history. |
 | req-aydlette-vdr-publication-4 | Assessor text matches its signed record | Backlog | T74: The text of an assessor finding in an output differs from the assessor’s signed record. Then: The build fails. | REQ-ASR-1: the pipeline's assessor input port. |
@@ -670,11 +678,11 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 
 | Appendix B tests | Count |
 | --- | ---: |
-| Implemented | 62 |
+| Implemented | 64 |
 | In Development | 2 |
 | Proposed | 3 |
 | Backlog | 22 |
-| Total | 89 |
+| Total | 91 |
 
 | Test | Acceptance criteria |
 | --- | --- |
@@ -717,7 +725,7 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 | T37 | req-aydlette-vdr-declarations-7 (Backlog) |
 | T38 | req-aydlette-vdr-irv-2 (Implemented) |
 | T39 | req-aydlette-vdr-reconcile-7 (Implemented) |
-| T40 | req-aydlette-vdr-irv-3 (Implemented); req-aydlette-vdr-irv-4 (Backlog) |
+| T40 | req-aydlette-vdr-irv-3 (Implemented); req-aydlette-vdr-irv-4 (Implemented) |
 | T41 | req-aydlette-vdr-irv-6 (Backlog) |
 | T42 | req-aydlette-vdr-reconcile-9 (Implemented) |
 | T43 | req-aydlette-vdr-declarations-2 (Implemented) |
@@ -767,6 +775,8 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 | T87 | req-aydlette-vdr-pain-14 (Implemented) |
 | T88 | req-aydlette-vdr-pain-15 (Implemented) |
 | T89 | req-aydlette-vdr-pain-16 (Implemented) |
+| T90 | req-aydlette-vdr-irv-10 (Implemented) |
+| T91 | req-aydlette-vdr-irv-11 (Implemented) |
 
 | Requirement | RID |
 | --- | --- |
@@ -845,5 +855,5 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 ## Future
 
 - Publish the SSVC source and time per finding (T60), the smallest open gap in the overlay.
-- Disposition selectors (T49, T50), artifact identity for narrowing (T40), and control change detection (T24, T25).
+- Disposition selectors (T49, T50) and control change detection (T24, T25).
 - Gate modes and team ownership (T21, T51, T53), once a provider needs them.

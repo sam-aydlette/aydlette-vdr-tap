@@ -205,9 +205,9 @@ def test_a_finding_on_an_undeclared_host_is_rated_on_what_the_observers_saw(g: G
     g.finding("ghost", "chk:OPEN.1")
     assert g.rows()["ghost|chk:OPEN.1"]["irv_basis"] == "unresolved (fail-safe)"  # nobody looked
 
-    def looked(key: str, found: bool, age_h: int) -> None:
+    def looked(key: str, found: bool, age_h: int, observer: str = "inside-out") -> None:
         seen = g.node("aydlette_vdr__observation", {
-            "source": "fixture", "observation_key": key, "observer": "inside-out", "kind": "internet-path",
+            "source": "fixture", "observation_key": key, "observer": observer, "kind": "internet-path",
             "path_found": found, "observed_at": (NOW - timedelta(hours=age_h)).isoformat(), "method": "fixture",
             "evidence": "fixture"})  # fmt: skip
         g.edge(seen, g.ids["ghost"], "OBSERVES_COMPONENT__aydlette_vdr")
@@ -215,6 +215,8 @@ def test_a_finding_on_an_undeclared_host_is_rated_on_what_the_observers_saw(g: G
     looked("ghost|stale", False, 30)
     assert g.rows()["ghost|chk:OPEN.1"]["irv_basis"] == "unresolved (fail-safe)"  # an old answer is no answer
     looked("ghost|fresh", False, 1)
+    assert g.rows()["ghost|chk:OPEN.1"]["irv_basis"] == "unresolved (fail-safe)"  # one observer's silence is not enough
+    looked("ghost|probe", False, 1, "outside-in")  # both observers cover it and find no path (T91)
     row = g.rows()["ghost|chk:OPEN.1"]
     assert (row["irv"], row["irv_basis"], row["resolved"]) == (False, "nothing declared: no path observed", False)
     assert row["criticality"] == "critical" and "unresolved" in {q["kind"] for q in row["queue"]}
@@ -224,32 +226,35 @@ def test_a_finding_on_an_undeclared_host_is_rated_on_what_the_observers_saw(g: G
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-17")
-def test_criticality_follows_access_through_the_search():
-    """REQ-PAI-8 on the grid: a role a critical function holds is rated critical and queued until judged, and a role
-    whose criticality someone judged keeps its tier."""
+def test_criticality_follows_reach_through_the_search():
+    """REQ-PAI-8 on the grid: a job that can act on a critical function is rated critical, judged or not, and is
+    queued only while no one has judged it; a role the function uses keeps its own tier."""
     from tap_plugin.aydlette_vdr.searches.pain import aydlette_reconcile
 
     grid = Grid()
     grid.component("fn", "public-edge", criticality="critical")
     grid.component("role", criticality="low")
-    grid.component("vault", criticality="low", criticality_judged_by="mission owner")
+    grid.component("job", criticality="low")
+    grid.component("vault", criticality="low", criticality_judged_by="system owner")
     grid.record("chk:KMS.1", "credential")
-    grid.finding("role", "chk:KMS.1")
-    grid.finding("vault", "chk:KMS.1")
+    for name in ("role", "job", "vault"):
+        grid.finding(name, "chk:KMS.1")
     grid.holds("fn", "role")
-    grid.holds("fn", "vault")
+    grid.holds("job", "fn")
+    grid.holds("vault", "fn")
     rows = grid.rows()
-    role, vault = rows["role|chk:KMS.1"], rows["vault|chk:KMS.1"]
-    assert role["criticality"] == "critical" and grid.ids["fn"] in role["classification_basis"]
-    assert vault["criticality"] == "low"
+    assert rows["role|chk:KMS.1"]["criticality"] == "low"
+    for name in ("job", "vault"):
+        row = rows[f"{name}|chk:KMS.1"]
+        assert row["criticality"] == "critical" and grid.ids["fn"] in row["classification_basis"]
     rec = {
         x["component"]: x
         for x in aydlette_reconcile(
             None, {"profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
         )["rows"]
     }  # type: ignore[arg-type]
-    assert [q["kind"] for q in rec[grid.ids["role"]]["queue"]] == ["inherited-criticality"]
-    assert rec[grid.ids["vault"]]["queue"] == []
+    assert [q["kind"] for q in rec[grid.ids["job"]]["queue"]] == ["inherited-criticality"]
+    assert rec[grid.ids["vault"]]["queue"] == [] and rec[grid.ids["role"]]["queue"] == []
 
 
 @pytest.mark.spec("req-aydlette-vdr-irv-8")
@@ -304,3 +309,45 @@ def test_a_vex_false_positive_follows_its_statement_on_the_grid(g: Grid):
     assert delete_node(statement).success  # withdrawn
     assert not disposition()["in_force"] and "not on the grid" in disposition()["state"]
     assert g.rows()[key]["group"] != "false_positive"
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-13")
+def test_a_narrowing_on_the_grid_holds_until_its_version_or_its_public_senders_change(g: Grid):
+    from tap_grid.services import patch_node
+
+    cve = "CVE-2026-0002"
+    fid = g.finding("fn", cve)
+    facts = g.node(
+        "aydlette_vdr__finding_facts", {"source": SOURCE, "facts_key": f"fn|{cve}", "deployed_version": "2.2"}
+    )
+    g.edge(facts, fid, "DESCRIBES_FINDING__aydlette_vdr")
+    d = g.node("aydlette_vdr__disposition", {
+        "source": SOURCE, "disposition_key": "narrow-1", "kind": "narrowing", "reason": "the path needs a header the "
+        "edge strips", "decided_by": "system owner", "decided_on": (NOW - timedelta(days=1)).date().isoformat(),
+        "review_by": (NOW + timedelta(days=90)).date().isoformat(),
+        "basis_version": "2.2", "basis_senders": []})  # fmt: skip
+    g.edge(d, fid, "DISPOSES_FINDING__aydlette_vdr")
+    key = f"fn|{cve}"
+
+    def row() -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+        r = g.rows()[key]
+        (rec,) = r["dispositions"]
+        return r, rec, [q["kind"] for q in r["queue"]]
+
+    r, rec, queue = row()
+    assert rec["in_force"] and not r["irv"] and "re-confirm" not in queue
+    assert rec["basis_version"] == "2.2" and rec["basis_senders"] == []
+    g.component("batch")  # an internal sender changes nothing
+    g.flow("batch", "fn")
+    r, rec, queue = row()
+    assert rec["in_force"] and not r["irv"] and "disposition-changed" not in queue
+    cdn = g.component("cdn", "public-edge")  # a public sender the decision never saw
+    g.flow("cdn", "fn")
+    r, rec, queue = row()
+    assert not rec["in_force"] and cdn in rec["state"] and r["irv"] and "disposition-changed" in queue
+    assert patch_node(d, {"basis_senders": [cdn]}).success  # re-assessed with that sender recorded
+    r, rec, queue = row()
+    assert rec["in_force"] and not r["irv"] and "disposition-changed" not in queue
+    assert patch_node(facts, {"deployed_version": "2.3"}).success  # the package itself changed
+    r, rec, queue = row()
+    assert not rec["in_force"] and "2.3" in rec["state"] and r["irv"] and "disposition-changed" in queue
