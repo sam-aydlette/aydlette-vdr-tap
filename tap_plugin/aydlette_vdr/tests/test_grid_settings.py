@@ -205,9 +205,9 @@ def test_a_finding_on_an_undeclared_host_is_rated_on_what_the_observers_saw(g: G
     g.finding("ghost", "chk:OPEN.1")
     assert g.rows()["ghost|chk:OPEN.1"]["irv_basis"] == "unresolved (fail-safe)"  # nobody looked
 
-    def looked(key: str, found: bool, age_h: int) -> None:
+    def looked(key: str, found: bool, age_h: int, observer: str = "inside-out") -> None:
         seen = g.node("aydlette_vdr__observation", {
-            "source": "fixture", "observation_key": key, "observer": "inside-out", "kind": "internet-path",
+            "source": "fixture", "observation_key": key, "observer": observer, "kind": "internet-path",
             "path_found": found, "observed_at": (NOW - timedelta(hours=age_h)).isoformat(), "method": "fixture",
             "evidence": "fixture"})  # fmt: skip
         g.edge(seen, g.ids["ghost"], "OBSERVES_COMPONENT__aydlette_vdr")
@@ -215,6 +215,8 @@ def test_a_finding_on_an_undeclared_host_is_rated_on_what_the_observers_saw(g: G
     looked("ghost|stale", False, 30)
     assert g.rows()["ghost|chk:OPEN.1"]["irv_basis"] == "unresolved (fail-safe)"  # an old answer is no answer
     looked("ghost|fresh", False, 1)
+    assert g.rows()["ghost|chk:OPEN.1"]["irv_basis"] == "unresolved (fail-safe)"  # one observer's silence is not enough
+    looked("ghost|probe", False, 1, "outside-in")  # both observers cover it and find no path (T91)
     row = g.rows()["ghost|chk:OPEN.1"]
     assert (row["irv"], row["irv_basis"], row["resolved"]) == (False, "nothing declared: no path observed", False)
     assert row["criticality"] == "critical" and "unresolved" in {q["kind"] for q in row["queue"]}
@@ -224,32 +226,35 @@ def test_a_finding_on_an_undeclared_host_is_rated_on_what_the_observers_saw(g: G
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-17")
-def test_criticality_follows_access_through_the_search():
-    """REQ-PAI-8 on the grid: a role a critical function holds is rated critical and queued until judged, and a role
-    whose criticality someone judged keeps its tier."""
+def test_criticality_follows_reach_through_the_search():
+    """REQ-PAI-8 on the grid: a job that can act on a critical function is rated critical, judged or not, and is
+    queued only while no one has judged it; a role the function uses keeps its own tier."""
     from tap_plugin.aydlette_vdr.searches.pain import aydlette_reconcile
 
     grid = Grid()
     grid.component("fn", "public-edge", criticality="critical")
     grid.component("role", criticality="low")
-    grid.component("vault", criticality="low", criticality_judged_by="mission owner")
+    grid.component("job", criticality="low")
+    grid.component("vault", criticality="low", criticality_judged_by="system owner")
     grid.record("chk:KMS.1", "credential")
-    grid.finding("role", "chk:KMS.1")
-    grid.finding("vault", "chk:KMS.1")
+    for name in ("role", "job", "vault"):
+        grid.finding(name, "chk:KMS.1")
     grid.holds("fn", "role")
-    grid.holds("fn", "vault")
+    grid.holds("job", "fn")
+    grid.holds("vault", "fn")
     rows = grid.rows()
-    role, vault = rows["role|chk:KMS.1"], rows["vault|chk:KMS.1"]
-    assert role["criticality"] == "critical" and grid.ids["fn"] in role["classification_basis"]
-    assert vault["criticality"] == "low"
+    assert rows["role|chk:KMS.1"]["criticality"] == "low"
+    for name in ("job", "vault"):
+        row = rows[f"{name}|chk:KMS.1"]
+        assert row["criticality"] == "critical" and grid.ids["fn"] in row["classification_basis"]
     rec = {
         x["component"]: x
         for x in aydlette_reconcile(
             None, {"profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
         )["rows"]
     }  # type: ignore[arg-type]
-    assert [q["kind"] for q in rec[grid.ids["role"]]["queue"]] == ["inherited-criticality"]
-    assert rec[grid.ids["vault"]]["queue"] == []
+    assert [q["kind"] for q in rec[grid.ids["job"]]["queue"]] == ["inherited-criticality"]
+    assert rec[grid.ids["vault"]]["queue"] == [] and rec[grid.ids["role"]]["queue"] == []
 
 
 @pytest.mark.spec("req-aydlette-vdr-irv-8")

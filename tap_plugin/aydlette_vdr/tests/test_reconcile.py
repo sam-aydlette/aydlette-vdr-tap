@@ -12,6 +12,7 @@ from tap_plugin.aydlette_vdr.method.reconcile import (
     Flow,
     Observation,
     access,
+    exposing_senders,
     observed_intents,
     perimeter_backed,
     reconcile,
@@ -189,17 +190,18 @@ def rated(decls, obs, cid, score=8.0):
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-14")
-def test_t87_a_role_a_critical_function_holds_is_rated_critical_and_queued():
+def test_t87_a_role_a_critical_function_uses_keeps_its_own_tier():
+    """Being acted on raises nothing: the role can act on nothing more critical."""
     st, e = rated([tiered("fn", "critical"), tiered("role", "low")], [holds("fn", "role")], "role")
-    assert [q["kind"] for q in st.queue] == ["inherited-criticality"]
-    assert e.criticality == "critical" and "fn" in e.classification_basis and "REQ-PAI-8" in e.classification_basis
+    assert st.queue == [] and st.inherited_tier is None and e.criticality == "low"
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-15")
-def test_t88_a_judged_tier_stands_and_is_not_queued():
-    decls = [tiered("fn", "critical"), tiered("role", "low", judged_by="mission owner")]
-    st, e = rated(decls, [holds("fn", "role")], "role")
-    assert not st.queue and st.inherited_tier is None and e.criticality == "low"
+def test_t88_a_judged_tier_never_sits_below_what_the_component_can_act_on():
+    decls = [tiered("job", "low", judged_by="system owner"), tiered("role", "critical")]
+    st, e = rated(decls, [holds("job", "role")], "job")
+    assert e.criticality == "critical" and "role" in e.classification_basis and "REQ-PAI-8" in e.classification_basis
+    assert st.queue == []  # judged: raised, and nothing left for a person to decide
 
 
 @pytest.mark.spec("req-aydlette-vdr-pain-16")
@@ -209,15 +211,20 @@ def test_t89_a_build_job_holding_a_critical_role_is_rated_critical():
     assert e.criticality == "critical" and "role" in e.classification_basis
 
 
-@pytest.mark.spec("req-aydlette-vdr-pain-14")
-def test_criticality_moves_one_step_and_stale_or_undeclared_access_gives_none():
-    """A bucket the role holds does not take the function's tier through the role, and a holder with no declaration or
-    a stale observation passes on nothing."""
-    decls = [tiered("fn", "critical"), tiered("role", "low"), tiered("bucket", "low")]
-    obs = [holds("fn", "role"), holds("role", "bucket")]
-    assert run(decls, obs)["bucket"].inherited_tier is None
-    assert run([tiered("role", "low")], [holds("ghost", "role")])["role"].inherited_tier is None
-    assert run([tiered("fn", "critical"), tiered("role", "low")], [holds("fn", "role", age_h=48)])["role"].queue == []
+@pytest.mark.spec("req-aydlette-vdr-pain-18")
+def test_criticality_follows_reach_through_every_step_and_only_fresh_declared_access_counts():
+    """A job that holds a role that holds a critical pool is as critical as the pool, also through a holder nothing
+    declares. A target with no declaration has no tier to give, a stale observation gives none, and a cycle ends."""
+    decls = [tiered("job", "low"), tiered("role", "low"), tiered("pool", "critical")]
+    st = run(decls, [holds("job", "role"), holds("role", "pool")])
+    assert (st["job"].inherited_tier, st["job"].inherited_from) == ("critical", ("pool",))
+    assert st["role"].inherited_tier == "critical" and st["pool"].inherited_tier is None
+    through = run([tiered("job", "low"), tiered("pool", "critical")], [holds("job", "ghost"), holds("ghost", "pool")])
+    assert through["job"].inherited_from == ("pool",)
+    assert run([tiered("job", "low")], [holds("job", "ghost")])["job"].inherited_tier is None
+    assert run([tiered("job", "low"), tiered("pool", "critical")], [holds("job", "pool", age_h=48)])["job"].queue == []
+    loop = run([tiered("a", "low"), tiered("b", "high")], [holds("a", "b"), holds("b", "a")])
+    assert loop["a"].inherited_tier == "high" and loop["b"].inherited_tier is None
 
 
 @pytest.mark.spec("req-aydlette-vdr-reconcile-17")
@@ -251,20 +258,34 @@ def test_senders_nobody_can_name_are_unresolved():
     assert senders([stale]) is None
 
 
-@pytest.mark.spec("req-aydlette-vdr-reconcile-18")
+@pytest.mark.spec("req-aydlette-vdr-reconcile-18", "req-aydlette-vdr-irv-10", "req-aydlette-vdr-irv-11")
 def test_the_observers_answer_for_a_component_nothing_declares():
     decls = {"cdn": D("cdn", "public-edge")}
     obs = [
-        path("open", True, "outside-in"),  # any fresh observer that found a path
-        path("quiet", False),  # inside-out looked and found none
+        path("open", True, "outside-in"),  # T90: any fresh observer that found a path
+        path("covered", False), path("covered", False, "outside-in"),  # T91: both observers cover it and find none
+        path("quiet", False),  # one observer's silence does not show there is no way in
+        path("probed", False, "outside-in"),
         path("origin", False), flow_seen("cdn", "origin"),  # no direct path, fed by a public component
-        path("probed", False, "outside-in"),  # a probe that got no answer does not show there is no way in
-        path("stale", False, age_h=30),  # older than the window
+        path("stale", False, age_h=30), path("stale", False, "outside-in"),  # one of the two is older than the window
         path("cdn", True),  # declared: its own reconciliation speaks for it
     ]  # fmt: skip
-    got = observed_intents(["open", "quiet", "origin", "probed", "stale", "silent", "cdn"], decls, obs, [], now=NOW)
-    assert got == {"open": "public-edge", "quiet": "internal", "origin": "public-backed"}
-    # A declared flow from a reachable sender backs it the same way, and a tighter window drops an older answer.
+    targets = ["open", "covered", "quiet", "probed", "origin", "stale", "silent", "cdn"]
+    got = observed_intents(targets, decls, obs, [], now=NOW)
+    assert got == {"open": "public-edge", "covered": "internal", "origin": "public-backed"}
+    # A declared flow from a reachable sender feeds it the same way, and a tighter window drops an older answer.
     fed = observed_intents(["db"], decls, [path("db", False)], [Flow("f", "cdn", "db", ("internal",))], now=NOW)
     assert fed == {"db": "public-backed"}
-    assert observed_intents(["quiet"], {}, [path("quiet", False, age_h=3)], [], now=NOW, freshness_hours=2) == {}
+    both = [path("covered", False, age_h=3), path("covered", False, "outside-in")]
+    assert observed_intents(["covered"], {}, both, [], now=NOW, freshness_hours=2) == {}
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-12")
+def test_only_a_sender_that_could_bring_an_internet_payload_is_an_exposing_sender():
+    decls = {d.component_id: d for d in (D("db", "public-backed"), D("cdn", "public-edge"), D("job", "internal"),
+                                         D("drift", "internal"))}  # fmt: skip
+    flows = [Flow("f1", "cdn", "db", ("internal",)), Flow("f2", "job", "db", ("internal",))]
+    obs = [flow_seen("ghost", "db"), flow_seen("drift", "db"), path("drift", True), flow_seen("cdn", "other")]
+    # Declared public, undeclared, and declared internal but reached by an observer; never the internal job.
+    assert exposing_senders(["db"], decls, obs, flows, now=NOW) == ("cdn", "drift", "ghost")
+    assert exposing_senders(["db"], decls, [], flows[1:], now=NOW) == ()

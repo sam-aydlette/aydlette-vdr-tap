@@ -48,7 +48,7 @@ hold.
 
 ### 3. The method is done when
 
-- [ ] **All 89 Appendix B tests are `Implemented`,** or excluded with a reason in the spec.
+- [ ] **All 91 Appendix B tests are `Implemented`,** or excluded with a reason in the spec.
 - [ ] **Every path is tested on a grid, not only on pure data.** That includes the advisory path: findings with CVE
       records, enriched with KEV, EPSS and SSVC by vuln_mosaic, run through all four Searches and the fedramp_20x_vdr
       bridge. `tests/test_grid_cve.py` does this, and it must pass, not skip: run it in a session with vuln_mosaic

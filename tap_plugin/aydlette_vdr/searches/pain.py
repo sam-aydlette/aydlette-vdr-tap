@@ -153,6 +153,8 @@ def _disposition(row: Disposition, statements: dict[tuple[str, str], m.VexStatem
         tested=bool(row.tested), pain_after=row.pain_after,
         vex_ref=f"{row.vex_source}:{row.vex_statement_key}" if cites else None,
         vex=statements.get((row.vex_source or "", row.vex_statement_key or "")) if cites else None,
+        basis_version=row.basis_version,
+        basis_senders=None if row.basis_senders is None else tuple(str(x) for x in row.basis_senders),
     )  # fmt: skip
 
 
@@ -426,6 +428,8 @@ def evaluate_rows(
                 "f": f, "fid": fid, "via": via, "vuln": vuln, "vector_source": vector_source, "finding": finding,
                 "decls": decl_list, "record": record, "components": components, "on": on,
                 "upstream": rc.upstream(access, record.precondition, components) if record is not None else None,
+                "senders": rc.exposing_senders(components, merged_decls, observations, flows, now=now,
+                                               freshness_hours=freshness),
             })  # fmt: skip
 
     def run(item: dict[str, Any], lev_on: dict[str, set[str]]) -> m.Evaluation:
@@ -438,6 +442,7 @@ def evaluate_rows(
             item["finding"], item["decls"], disps_of.get(item["fid"], []), profile, now=now, timeframe_hours=timeframe,
             max_overdue_hours=max_overdue, top_level=LEVELS[-1], check_record=item["record"], chain=chain,
             feed_gaps=feed_gaps, evaluation_window_hours=window, observed=item["observed"],
+            exposing_senders=item["senders"],
         )  # fmt: skip
 
     def lev_by_component(evals: list[m.Evaluation]) -> dict[str, set[str]]:
@@ -489,7 +494,15 @@ def evaluate_rows(
             "G6 (signing and build integrity)",
             "the build side of G7 (scanner errors)",
         ],
-    }
+        # What this run handled, by the unit each kind of queue item is counted against (REQ-QUE-1).
+        "handled": {
+            "findings": len(ids),
+            "components": len(states),
+            "flows": len({(f.source, f.target) for f in flows}
+                         | {(o.source, o.target) for o in observations if o.kind == rc.FLOW and o.source}),
+            "dispositions": len({d.disposition_id for ds in disps_of.values() for d in ds}),
+        },
+    }  # fmt: skip
     return rows, block
 
 
@@ -509,14 +522,32 @@ def aydlette_pain(search: Search, inputs: dict[str, Any], *, db_alias: str, laye
     }
 
 
+#: What each kind of queue item is counted against (REQ-QUE-1): "unresolved findings out of the findings evaluated,
+#: undeclared components and over-declared components each out of the components reconciled, undeclared or
+#: unknown-content flows out of the flows checked, components raised by what they can act on out of the components
+#: reconciled". Every other kind is about a disposition.
+QUEUE_OUT_OF: dict[str, str] = {
+    "unresolved": "findings",
+    "declaration": "components",
+    "over-declared": "components",
+    "inherited-criticality": "components",
+    "undeclared-flow": "flows",
+}
+
+
 def aydlette_summary(search: Search, inputs: dict[str, Any], *, db_alias: str, layer: str = "full") -> dict[str, Any]:
     """Counts by rating, column, group and state; the gates; the decision queue with its rates (REQ-QUE-1)."""
-    rows, block = evaluate_rows(inputs, db_alias=db_alias)
+    states: dict[str, rc.ComponentState] = {}
+    rows, block = evaluate_rows(inputs, db_alias=db_alias, states_sink=states)
     gates = {
         g: sorted({r["finding_id"] for r in rows if r["gates"].get(g)}) for g in ("G1", "G2", "G3", "G4", "G5", "G7")
     }
-    queue = [q for r in rows for q in r["queue"]]
+    # Each item once: a finding's rows repeat its items, and reconciliation's own (over-declared, undeclared flows,
+    # raised criticality) are per component, not per finding.
+    items = [*(q for _, st in sorted(states.items()) for q in st.queue), *(q for r in rows for q in r["queue"])]
+    queue = list({(q["kind"], q["subject"]): q for q in items}.values())
     kinds = Counter(q["kind"] for q in queue)
+    handled = block["handled"]
     summary = {
         "findings": len({r["finding_id"] for r in rows}),
         "rows": len(rows),
@@ -529,7 +560,8 @@ def aydlette_summary(search: Search, inputs: dict[str, Any], *, db_alias: str, l
         "queue": {
             "items": len(queue),
             "by_kind": dict(kinds),
-            "rate": {k: f"{n}/{len(rows)}" for k, n in kinds.items()},
+            "rate": {k: f"{n}/{handled[QUEUE_OUT_OF.get(k, 'dispositions')]}" for k, n in kinds.items()},
+            "out_of": {k: QUEUE_OUT_OF.get(k, "dispositions") for k in kinds},
         },
         "public_tier_withheld": sum(1 for r in rows if r["group"] == "open" and r["irv"] and r["lev"]),
     }

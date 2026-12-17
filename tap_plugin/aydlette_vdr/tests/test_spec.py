@@ -70,7 +70,7 @@ def test_the_paper_coverage_table_matches_the_criteria():
     order = ["Implemented", "In Development", "Proposed", "Backlog"]
     best: dict[str, int] = dict.fromkeys(order, 0)
     rows = re.findall(r"^\| T(\d+) \| (.+) \|$", text, re.MULTILINE)
-    assert len(rows) == 89  # Appendix B runs T1 to T89
+    assert len(rows) == 91  # Appendix B runs T1 to T91
     for _, cell in rows:
         listed = re.findall(r"(req-[a-z0-9-]+-\d+) \(([A-Za-z ]+)\)", cell)
         assert listed and all(acids[a] == s for a, s in listed), cell

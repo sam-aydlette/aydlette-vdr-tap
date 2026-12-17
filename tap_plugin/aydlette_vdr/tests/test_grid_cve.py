@@ -147,6 +147,7 @@ def test_the_summary_counts_gates_the_queue_and_the_withheld_tier(grid):
     assert s["findings"] == 7 and s["gates"]["G1"] == {"failed": True, "findings": 1}
     assert s["public_tier_withheld"] == 4  # F1, F3, F5, F6: open, IRV and LEV (the tier itself is the pipeline's, T26)
     assert s["queue"]["by_kind"]["unresolved"] == 1 and s["queue"]["rate"]["unresolved"] == "1/7"
+    assert s["queue"]["out_of"]["unresolved"] == "findings"  # each kind out of what the paper counts it against
 
 
 @pytest.mark.spec("req-aydlette-vdr-grid-5")

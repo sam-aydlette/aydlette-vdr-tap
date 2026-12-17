@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+Follows the paper as revised on 2026-12-16 and keeps a rating firm until the claim it rests on is contradicted.
+Migration `0007` adds two nullable columns to a disposition. Results can change for the same grid: a component's
+criticality follows what it can act on, a component nothing declares is not reachable only when both observers cleared
+it, and a narrowing or deflection lapses when its basis is contradicted.
+
+- Criticality follows reach (REQ-PAI-8; T87 to T89). A component is rated at least as critical as every declared
+  component it can act on, directly or through other components, read from fresh `access` observations. A declared tier
+  never lowers that floor. The rating names the components that raised it, and the component is queued
+  (`inherited-criticality`) only until someone is recorded as having judged its criticality. Before, the tier passed
+  both ways along one step of access and only to a component no one had judged.
+- A component nothing declares is rated on what the observers saw (REQ-IRV-1; T90, T91). A path, or a flow from a
+  reachable component, makes it IRV. It is NIRV only when a fresh inside-out and a fresh outside-in observation both
+  found no path and no public flow feeds it. Otherwise it is IRV, the fail-safe. It stays queued either way. Before,
+  one observer's "no path" was enough.
+- A narrowing or deflection records what it was decided on: the package version (`basis_version`) and the senders that
+  could expose the component (`basis_senders`). A narrowing is void when the deployed version differs from the one it
+  was decided on. Either is void when a new sender appears that is public, observed reachable or undeclared. Other
+  changes, such as a new build of the same version or a new internal sender, leave the rating alone (REQ-IRV-9, read
+  narrowly; criteria irv-12 to irv-14).
+- A narrowing or deflection whose basis was not recorded stays in force and is queued for re-confirmation
+  (`re-confirm`). One voided by a contradiction is queued as `disposition-changed`. The review date still applies.
+- Each decision-queue kind publishes its rate against its own denominator: findings evaluated, components reconciled,
+  flows checked or dispositions (REQ-QUE-1). `aydlette-summary` gives the rate as `n/denominator` and names the
+  denominator in `out_of`.
+- The spec quotes the paper at its 2026-12-16 revision, including the sentence added to REQ-DSP-4, and covers
+  Appendix B tests T90 and T91. No behavior changes for REQ-DSP-4.
+
 ## 0.4.0
 
 Follows the paper as revised on 2026-12-15 and adds a reader for a provider's check-record register. Requires TAP 0.7.0

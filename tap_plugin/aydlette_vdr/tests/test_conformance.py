@@ -125,6 +125,16 @@ def test_nothing_declared_reads_the_observers_for_reachability_and_nothing_else(
     assert declared.irv and declared.irv_basis == "declared public-edge"
 
 
+@pytest.mark.spec("req-aydlette-vdr-irv-10", "req-aydlette-vdr-irv-11")
+def test_t90_t91_an_undeclared_component_is_rated_by_observation_queued_and_fails_no_gate():
+    seen = ev(F(cvss_vector=AVAIL), [], observed="public-edge")  # T90: an observer found a path
+    assert seen.irv and seen.irv_basis == "nothing declared: observed public-edge"
+    clear = ev(F(cvss_vector=AVAIL), [], observed="internal")  # T91: both observers cover it and find none
+    assert not clear.irv
+    for e in (seen, clear):
+        assert [q["kind"] for q in e.queue] == ["unresolved"] and not (e.gates["G4"] or e.gates["G5"])
+
+
 @pytest.mark.spec("req-aydlette-vdr-sources-1")
 def test_t32_non_machine_finding_is_nirv():
     assert not ev(F(non_machine=True), [D()]).irv
@@ -133,6 +143,48 @@ def test_t32_non_machine_finding_is_nirv():
 @pytest.mark.spec("req-aydlette-vdr-irv-3")
 def test_t40_narrowing_makes_a_public_finding_nirv():
     assert not ev(F(), [D()], [disp("narrowing")]).irv
+
+
+def narrowed(finding, senders=(), **basis):
+    e = evaluate(finding, [D()], [disp("narrowing", **basis)], P(), now=NOW, timeframe_hours=lambda p, c: None,
+                 max_overdue_hours=None, top_level="N5", exposing_senders=tuple(senders))  # fmt: skip
+    return e, [q["kind"] for q in e.queue]
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-4")
+def test_t40_a_narrowing_holds_across_rebuilds_and_is_void_when_its_package_changes():
+    basis = {"basis_version": "2.1", "basis_senders": ("cdn",)}
+    same, queue = narrowed(F(deployed_version="2.1"), ["cdn"], **basis)  # a new build of the same package
+    assert not same.irv and queue == []
+    moved, queue = narrowed(F(deployed_version="2.2"), ["cdn"], **basis)
+    assert moved.irv and queue == ["disposition-changed"] and "2.2" in moved.dispositions[0]["state"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-13")
+def test_a_new_public_sender_voids_a_narrowing_or_deflection_and_no_other_flow_change_does():
+    basis = {"basis_version": "2.1", "basis_senders": ("cdn", "api")}
+    fewer, queue = narrowed(F(deployed_version="2.1"), ["cdn"], **basis)  # a sender went away
+    assert not fewer.irv and queue == []
+    more, queue = narrowed(F(deployed_version="2.1"), ["cdn", "api", "partner-feed"], **basis)
+    assert more.irv and queue == ["disposition-changed"] and "partner-feed" in more.dispositions[0]["state"]
+    deflected = evaluate(F(), [D()], [disp("deflection", tested=True, basis_senders=("cdn",))], P(), now=NOW,
+                         timeframe_hours=lambda p, c: None, max_overdue_hours=None, top_level="N5",
+                         exposing_senders=("cdn", "partner-feed"))  # fmt: skip
+    assert deflected.irv
+    # A mitigation rests on its re-test, not on the senders: it holds while the test passes.
+    held = evaluate(F(), [D()], [disp("fully_mitigated", control_id="waf", tested=True)], P(), now=NOW,
+                    timeframe_hours=lambda p, c: None, max_overdue_hours=None, top_level="N5",
+                    exposing_senders=("partner-feed",))  # fmt: skip
+    assert held.group == "fully_mitigated" and held.queue == []
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-14")
+def test_a_decision_with_no_recorded_basis_holds_and_is_queued_to_re_confirm():
+    e, queue = narrowed(F(deployed_version="2.2"), ["partner-feed"])  # nothing to compare with: nothing contradicts it
+    assert not e.irv and queue == ["re-confirm"]
+    assert e.dispositions[0]["basis_version"] == "not recorded" and e.dispositions[0]["basis_senders"] == "not recorded"
+    unknown, queue = narrowed(F(), [], basis_version="2.1", basis_senders=())  # the deployed version is not known
+    assert not unknown.irv and queue == ["re-confirm"]
 
 
 @pytest.mark.spec("req-aydlette-vdr-irv-5")
