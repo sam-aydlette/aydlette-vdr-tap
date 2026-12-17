@@ -309,3 +309,45 @@ def test_a_vex_false_positive_follows_its_statement_on_the_grid(g: Grid):
     assert delete_node(statement).success  # withdrawn
     assert not disposition()["in_force"] and "not on the grid" in disposition()["state"]
     assert g.rows()[key]["group"] != "false_positive"
+
+
+@pytest.mark.spec("req-aydlette-vdr-irv-13")
+def test_a_narrowing_on_the_grid_holds_until_its_version_or_its_public_senders_change(g: Grid):
+    from tap_grid.services import patch_node
+
+    cve = "CVE-2026-0002"
+    fid = g.finding("fn", cve)
+    facts = g.node(
+        "aydlette_vdr__finding_facts", {"source": SOURCE, "facts_key": f"fn|{cve}", "deployed_version": "2.2"}
+    )
+    g.edge(facts, fid, "DESCRIBES_FINDING__aydlette_vdr")
+    d = g.node("aydlette_vdr__disposition", {
+        "source": SOURCE, "disposition_key": "narrow-1", "kind": "narrowing", "reason": "the path needs a header the "
+        "edge strips", "decided_by": "system owner", "decided_on": (NOW - timedelta(days=1)).date().isoformat(),
+        "review_by": (NOW + timedelta(days=90)).date().isoformat(),
+        "basis_version": "2.2", "basis_senders": []})  # fmt: skip
+    g.edge(d, fid, "DISPOSES_FINDING__aydlette_vdr")
+    key = f"fn|{cve}"
+
+    def row() -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+        r = g.rows()[key]
+        (rec,) = r["dispositions"]
+        return r, rec, [q["kind"] for q in r["queue"]]
+
+    r, rec, queue = row()
+    assert rec["in_force"] and not r["irv"] and "re-confirm" not in queue
+    assert rec["basis_version"] == "2.2" and rec["basis_senders"] == []
+    g.component("batch")  # an internal sender changes nothing
+    g.flow("batch", "fn")
+    r, rec, queue = row()
+    assert rec["in_force"] and not r["irv"] and "disposition-changed" not in queue
+    cdn = g.component("cdn", "public-edge")  # a public sender the decision never saw
+    g.flow("cdn", "fn")
+    r, rec, queue = row()
+    assert not rec["in_force"] and cdn in rec["state"] and r["irv"] and "disposition-changed" in queue
+    assert patch_node(d, {"basis_senders": [cdn]}).success  # re-assessed with that sender recorded
+    r, rec, queue = row()
+    assert rec["in_force"] and not r["irv"] and "disposition-changed" not in queue
+    assert patch_node(facts, {"deployed_version": "2.3"}).success  # the package itself changed
+    r, rec, queue = row()
+    assert not rec["in_force"] and "2.3" in rec["state"] and r["irv"] and "disposition-changed" in queue

@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 Follows the paper as revised on 2026-12-16 and keeps a rating firm until the claim it rests on is contradicted.
+Requires TAP 0.7.0 or later, fedramp_20x_vdr 0.5.1, compliance_core 0.9.2 and computing_core 0.13.0, as 0.4.0 did.
 Migration `0007` adds two nullable columns to a disposition. Results can change for the same grid: a component's
 criticality follows what it can act on, a component nothing declares is not reachable only when both observers cleared
 it, and a narrowing or deflection lapses when its basis is contradicted.
