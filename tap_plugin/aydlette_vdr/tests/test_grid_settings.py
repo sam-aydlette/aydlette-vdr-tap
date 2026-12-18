@@ -390,12 +390,14 @@ def test_coverage_gives_a_register_to_fill_in_for_every_check_with_no_record_in_
     from tap_plugin.aydlette_vdr.searches.coverage import aydlette_coverage
 
     g.node("aydlette_vdr__check_record", {"check_id": "chk:PROP.1", "precondition": "credential",
-                                          "rationale": "seeded proposal"})  # fmt: skip
+                                          "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and "
+                                                       "review_by are filled in. seeded proposal"})  # fmt: skip
     for check in ("chk:OPEN.1", "chk:PROP.1", "chk:NEW.1"):
         g.finding("fn", check)
     out = aydlette_coverage(None, {"profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
     template = out["info"]["check_register_template"]
-    # The decided check is left out; the proposal carries its precondition and reason; the new check carries none.
+    # The decided check is left out; the proposal carries its precondition and reason, without the label that marks it a
+    # proposal; the new check carries none.
     assert template == {"records": [
         {"check_id": "chk:NEW.1", "precondition": None, "rationale": None, "decided_by": None, "decided_on": None,
          "review_by": None},
