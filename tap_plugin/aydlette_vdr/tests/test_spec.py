@@ -77,3 +77,35 @@ def test_the_paper_coverage_table_matches_the_criteria():
         best[min((s for _, s in listed), key=order.index)] += 1
     counts = dict(re.findall(r"^\| (Implemented|In Development|Proposed|Backlog) \| (\d+) \|$", text, re.MULTILINE))
     assert {k: int(v) for k, v in counts.items()} == best
+
+
+#: FedRAMP's VDR and VER rules (Consolidated Rules for 2026, version 33). A new version that adds or drops one fails
+#: here until the crosswalk says where it is met.
+FEDRAMP_RULES = frozenset(
+    """
+VDR-CSO-DET VDR-CSO-RES VDR-CSO-FAV VDR-CSO-DFR VDR-CSO-ADT VDR-CSO-DAC VDR-CSO-MSP VDR-CSO-AKE VDR-CSO-SIR
+VDR-TFR-NMV VDR-TFR-PDD VDR-TFR-PCD VDR-TFR-PVR VDR-TFR-RMN VDR-TFR-KEV VDR-TFR-PSD VDR-TFR-MVX VDR-TFR-MVF
+VER-FRP-ARP VER-FRP-ADV VER-AGM-RVR VER-AGM-MAP VER-EVA-ELX VER-EVA-EIR VER-EVA-EPA VER-EVA-AIA VER-EVA-GRV
+VER-EVA-EFP VER-EVA-EFA VER-RPT-PER VER-RPT-VDT VER-RPT-AVI VER-RPT-NID VER-RPT-HLO VER-RPT-RPD VER-TFR-MHR
+VER-TFR-MAV VER-TFR-MRH VER-TFR-EVU VER-TFR-IRI VER-TFR-NRI
+""".split()
+)
+CROSSWALK = re.compile(
+    r"^\| (V[DE]R-[A-Z]{3}-[A-Z]{3}) [^|]*\|[^|]*\|\s*(Met|Part|Not here)\s*\|([^|]*)\|", re.MULTILINE
+)
+
+
+def test_the_fedramp_crosswalk_covers_every_rule_once_and_cites_real_criteria():
+    rows = CROSSWALK.findall((SPECS / "spec-aydlette-vdr-v0.md").read_text())
+    ids = [r[0] for r in rows]
+    assert sorted(ids) == sorted(FEDRAMP_RULES) and len(ids) == len(set(ids))
+    _, acids = spec()
+    for rule, here, criteria in rows:
+        named = re.findall(r"req-[a-z0-9-]+-\d+", criteria)
+        assert all(a in acids for a in named), (rule, [a for a in named if a not in acids])
+        assert (here == "Not here") == (not named), rule
+        if here == "Met":
+            assert all(acids[a] == "Implemented" for a in named), (
+                rule,
+                [a for a in named if acids[a] != "Implemented"],
+            )

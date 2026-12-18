@@ -21,6 +21,7 @@ other's precondition only in a cycle are never reached, so with no foothold behi
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -267,11 +268,13 @@ def evaluate_rows(
     db_alias: str = "default",
     deadlines: bool = True,
     states_sink: dict[str, rc.ComponentState] | None = None,
+    inputs_sink: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Every row, and the block every output carries. See the module docstring.
 
     `deadlines=False` evaluates without a FedRAMP class: IRV, LEV and PAIN do not depend on it, the clock does, so every
-    row then has no due date. `states_sink`, when given, receives each component's reconciliation state."""
+    row then has no due date. `states_sink`, when given, receives each component's reconciliation state, and
+    `inputs_sink` what reconciliation read: `declarations` (merged, by component), `observations` and `flows`."""
     p = _inputs(inputs or {}, INPUT_SCHEMA if deadlines else {**INPUT_SCHEMA, "required": ["profile_id"]})
     now = _as_of(p.get("now"))
     profile, profile_block = load_profile(p["profile_id"], db_alias=db_alias)
@@ -306,6 +309,8 @@ def evaluate_rows(
     )  # fmt: skip
     if states_sink is not None:
         states_sink.update(states)
+    if inputs_sink is not None:
+        inputs_sink.update(declarations=merged_decls, observations=observations, flows=flows)
     declared: dict[str, list[m.Declaration]] = defaultdict(list)
     for target, decl in merged_decls.items():
         st = states[target]
@@ -506,18 +511,97 @@ def evaluate_rows(
     return rows, block
 
 
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_DECLARED = ("exposure_intent", "exposure_rationale", "data", "criticality", "agency_scope", "classified_by",
+             "criticality_judged_by")  # fmt: skip
+
+
+def cited_ids(value: Any) -> set[str]:
+    """Every grid id (a UUID string) anywhere in `value`, as a key or a value."""
+    if isinstance(value, str):
+        return {value} if _UUID.match(value) else set()
+    if isinstance(value, dict):
+        return set().union(*(cited_ids(k) | cited_ids(v) for k, v in value.items())) if value else set()
+    if isinstance(value, list | tuple | set):
+        return set().union(*(cited_ids(v) for v in value)) if value else set()
+    return set()
+
+
+def component_evidence(
+    rows: list[dict[str, Any]], states: dict[str, rc.ComponentState], read: dict[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """For each component the rows cite: what was declared about it, the Figure 6 cell, every observation of it (any
+    kind, with observer, answer, time, sender and evidence) and every declared flow into it. With these and `names`, a
+    reader checks a row's reachability, impact and precondition bases from the output alone."""
+    decls: dict[str, m.Declaration] = read.get("declarations", {})
+    cids = {r["component_id"] for r in rows if r.get("component_id")} | {
+        c for r in rows for c in r.get("component_group") or ()
+    }
+    obs_of: dict[str, list[rc.Observation]] = defaultdict(list)
+    for o in sorted(read.get("observations", []), key=lambda o: o.observation_id):
+        obs_of[o.target].append(o)
+    flows_into: dict[str, list[rc.Flow]] = defaultdict(list)
+    for f in sorted(read.get("flows", []), key=lambda f: f.flow_id):
+        flows_into[f.target].append(f)
+    out: dict[str, dict[str, Any]] = {}
+    for cid in sorted(cids):
+        d, st = decls.get(cid), states.get(cid)
+        out[cid] = {
+            "declared": {k: (list(v) if isinstance(v, tuple) else v) for k, v in ((k, getattr(d, k)) for k in _DECLARED)}
+            if d is not None else None,
+            "cell": st.cell if st else None,
+            "observations": [
+                {"id": o.observation_id, "kind": o.kind, "observer": o.observer, "path_found": o.path_found,
+                 "observed_at": o.observed_at.isoformat() if o.observed_at else None, "sender": o.source,
+                 "evidence": o.evidence}
+                for o in obs_of.get(cid, [])
+            ],
+            "declared_flows_in": [
+                {"id": f.flow_id, "sender": f.source, "carries": list(f.carries), "metadata_reason": f.metadata_reason}
+                for f in flows_into.get(cid, [])
+            ],
+        }  # fmt: skip
+    return out
+
+
+def names_of(ids: set[str], *, db_alias: str) -> dict[str, dict[str, str | None]]:
+    """Each id's name, type and natural key, read from the grid, so a reader of the output needs no grid access to
+    know what an id is. An id the grid no longer holds live is named as such."""
+    from tap_grid.models import Entity
+
+    found = {
+        str(pk): {"name": name or None, "entity_type": etype, "natural_key": nk or None}
+        for pk, name, etype, nk in Entity.objects.using(db_alias)
+        .filter(pk__in=sorted(ids), deleted_at__isnull=True)
+        .values_list("pk", "name", "entity_type", "natural_key")
+    }
+    return {i: found.get(i, {"name": None, "entity_type": None, "natural_key": None}) for i in sorted(ids)}
+
+
 def aydlette_pain(search: Search, inputs: dict[str, Any], *, db_alias: str, layer: str = "full") -> dict[str, Any]:
-    """One row per open finding (and vulnerability), with every decision and its basis."""
-    rows, block = evaluate_rows(inputs, db_alias=db_alias)
+    """One row per open finding (and vulnerability), with every decision and its basis. `info.components` holds what
+    was declared and observed about each component the rows cite, and `info.names` names every grid id the output
+    cites, so each basis checks by hand without access to the grid."""
+    states: dict[str, rc.ComponentState] = {}
+    read: dict[str, Any] = {}
+    rows, block = evaluate_rows(inputs, db_alias=db_alias, states_sink=states, inputs_sink=read)
     limit = _inputs(inputs)["max_results"]
     warnings: dict[str, Any] = {}
     if len(rows) > limit:
         warnings["rows_omitted"] = [f"{len(rows) - limit} of {len(rows)} rows were left out; max_results is {limit}"]
+    shown = rows[:limit]
+    components = component_evidence(shown, states, read)
     return {
         "nodes": [],
         "edges": [],
-        "rows": rows[:limit],
-        "info": {"row_count": min(len(rows), limit), "total_rows": len(rows), **block},
+        "rows": shown,
+        "info": {
+            "row_count": min(len(rows), limit),
+            "total_rows": len(rows),
+            **block,
+            "components": components,
+            "names": names_of(cited_ids([shown, components]), db_alias=db_alias),
+        },
         "warnings": warnings,
     }
 

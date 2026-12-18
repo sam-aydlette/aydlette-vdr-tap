@@ -236,6 +236,25 @@ def _record_in_force(check: Mapping[str, Any]) -> bool:
     return isinstance(record, Mapping) and bool(record.get("in_force")) and record.get("precondition") in PRECONDITIONS
 
 
+def register_template(
+    rows: Iterable[Mapping[str, Any]], proposals: Mapping[str, tuple[str | None, str | None]]
+) -> dict[str, Any]:
+    """A check register to fill in (REQ-LEV-10): one record for each check an open finding names that has no record in
+    force, in the format the `check_records` collector reads. A seeded or earlier proposal's precondition and rationale
+    are carried over; who decided, when and the review date are always left empty, because a person decides. Until
+    someone fills them in, a record read from this template is a proposal and the check stays LEV."""
+    todo = sorted({r["check"]["check_id"] for r in rows
+                   if r.get("check") and r["check"].get("check_id") and not _record_in_force(r["check"])})  # fmt: skip
+    return {
+        "records": [
+            {"check_id": cid, "precondition": proposals.get(cid, (None, None))[0],
+             "rationale": proposals.get(cid, (None, None))[1], "decided_by": None, "decided_on": None,
+             "review_by": None}
+            for cid in todo
+        ]
+    }  # fmt: skip
+
+
 def summary(checks: list[Check]) -> dict[str, Any]:
     """Per area, the prerequisites fully met, and the ones with gaps, worst first."""
     gaps = sorted(
