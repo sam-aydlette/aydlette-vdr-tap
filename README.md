@@ -28,6 +28,21 @@ To run it on AWS, start from aydlette-vdr-aws-tap's example boot record (its REA
 The core never asks how an observation was made. An adapter turns a platform's facts into these nodes; for AWS that is
 [aydlette-vdr-aws-tap](https://github.com/sam-aydlette/aydlette-vdr-aws-tap), which reads aws_core's nodes.
 
+## Who owns what
+
+This plugin rates findings: reachability, likely exploitability, agency impact, the clock (due dates, overdue,
+accepted), the gates, and a snapshot with every rating's basis. Its outputs are to be written as FedRAMP's JSON and VEX
+(not built yet). The rest belongs to others:
+
+| Owner | Owns |
+|---|---|
+| The provider | Its facts (declarations, through tags or its own tag names), its decisions (accept, false positive, VEX, why) and its actions (fix, mitigate, design, incidents) |
+| TAP and its plugins | Detection, every credential, the grid and its history, schedules and run records, signing the outputs, FedRAMP's rule rows (`fedramp_20x_vdr`) |
+| An adapter (aydlette-vdr-aws-tap for AWS) | Turning a platform's facts into this plugin's inputs |
+| A trust center | Publishing the signed outputs: the two tiers, history, monthly reports. It reads the outputs, never this plugin |
+
+The FedRAMP crosswalk in `specs/` names the owner of each `VDR-*` and `VER-*` rule.
+
 ## Reconciliation (Figure 6)
 
 Before any finding is evaluated, each declared component's intent is reconciled with fresh observations
@@ -236,8 +251,9 @@ A profile is refused (the Search fails) when θ or its rationale is missing, whe
 ## Not in v0.1
 
 * Observers themselves: the core reads observations; adapters make them (aydlette-vdr-aws-tap has inside-out and outside-in).
-* G6, the scanner-error side of G7, signing, two-tier publication, run records, and the decision queue as a published product. These belong to
-  the pipeline.
+* Writing the outputs as FedRAMP's JSON and VEX: this plugin's, not built yet.
+* Signing and run records (TAP's), the scanner-error side of G7 (TAP's run records), and G6, two-tier publication and
+  the decision queue as a published product (the trust center's).
 * Template inheritance (REQ-IRV-7) beyond what an adapter groups, third-party linked findings (REQ-TPR) and rating
   history (REQ-PAI-2).
 * Panels.
