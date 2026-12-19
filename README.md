@@ -239,8 +239,7 @@ A profile is refused (the Search fails) when θ or its rationale is missing, whe
 
 ## Layout
 
-* `tap_plugin/aydlette_vdr/method/`: the method, pure Python with no TAP or Django import. A provider can run it outside
-  TAP.
+* `tap_plugin/aydlette_vdr/method/`: the method, pure Python with no TAP or Django import.
 * `tests/test_conformance.py`: the Appendix B conformance tests the method decides on its own (T1, T4, T6 to T16, T18,
   T19, T23, T28, T32, T34, T35, T38, T40, T43, T44, T48, T54 to T58, T61 to T63, T68 to T70, and the paper's HTTP/2
   scenario). Run them with
