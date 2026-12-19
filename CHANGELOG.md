@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0
+
+No migration, and no rating changes for the same grid: what changes is what the outputs carry.
+
+- `aydlette-pain` names every grid id its output cites (`info.names`: name, type and natural key) and carries what was
+  declared and observed about each component the rows cite (`info.components`: the declared fields, the Figure 6 cell,
+  every observation with its observer, answer, time, sender and evidence, and the declared flows in). A basis checks
+  by hand from the output alone (searches-3).
+- `aydlette-coverage` gives a check register to fill in (`info.check_register_template`): one record for each check an
+  open finding names with no record in force, in the format the `check_records` collector reads. A seeded proposal's
+  precondition and rationale are carried over without the label that marks them a proposal; who decided, when and the
+  review date are always left empty (coverage-10).
+- grype's findings are tested on a grid: every finding grype writes is rated on the host that installs its package,
+  and what grype does not write (a detection time, a severity) takes the worst case (grid-15, grid-16). The test runs
+  where grype is installed and skips in the CI record.
+- The spec maps each of the 41 VDR and VER rules of the consolidated rules to the criteria that meet it, as Met, Part
+  or Not here, and a test keeps the map complete and its citations real.
+
 ## 0.5.0
 
 Follows the paper as revised on 2026-12-16 and keeps a rating firm until the claim it rests on is contradicted.

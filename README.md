@@ -23,8 +23,25 @@ Findings, vulnerability records (CVSS, KEV, EPSS, SSVC) and `CARRIES_COMPLIANCE_
 Timeframes and the maximum overdue period come from `fedramp_20x_vdr`'s seeded rule rows, never from this code
 (REQ-RUL-1).
 
+To run it on AWS, start from aydlette-vdr-aws-tap's example boot record (its README, "Quickstart").
+
 The core never asks how an observation was made. An adapter turns a platform's facts into these nodes; for AWS that is
 [aydlette-vdr-aws-tap](https://github.com/sam-aydlette/aydlette-vdr-aws-tap), which reads aws_core's nodes.
+
+## Who owns what
+
+This plugin rates findings: reachability, likely exploitability, agency impact, the clock (due dates, overdue,
+accepted), the gates, and a snapshot with every rating's basis. Its outputs are to be written as FedRAMP's JSON and VEX
+(not built yet). The rest belongs to others:
+
+| Owner | Owns |
+|---|---|
+| The provider | Its facts (declarations, through tags or its own tag names), its decisions (accept, false positive, VEX, why) and its actions (fix, mitigate, design, incidents) |
+| TAP and its plugins | Detection, every credential, the grid and its history, schedules and run records, signing the outputs, FedRAMP's rule rows (`fedramp_20x_vdr`) |
+| An adapter (aydlette-vdr-aws-tap for AWS) | Turning a platform's facts into this plugin's inputs |
+| A trust center | Publishing the signed outputs: the two tiers, history, monthly reports. It reads the outputs, never this plugin |
+
+The FedRAMP crosswalk in `specs/` names the owner of each `VDR-*` and `VER-*` rule.
 
 ## Reconciliation (Figure 6)
 
@@ -139,7 +156,9 @@ register that cannot be read fails the run and changes nothing. Run the collecto
   resolved to it, IRV, LEV and PAIN with their bases, the values behind the rating (severity band, criticality tier,
   initial score, agency scope), the dispositions and whether each is in force, the clock (start, due, accept-by, state, evaluation window), gates G1 to G5 and G7,
   decision
-  queue items, and the prediction feed.
+  queue items, and the prediction feed. The output checks by hand without access to the grid: `info.components` holds,
+  for each component a row is on, what was declared about it, its Figure 6 cell, every observation of it and the
+  declared flows into it, and `info.names` gives the name, type and natural key of every grid id the output cites.
 * `aydlette-reconcile`: one row per declared component: declared intent, what the observers saw, the Figure 6 cell, G4,
   G5, G7, queue items, whether it is publicly exposed, and the intent the observations alone suggest (never used as a
   declaration).
@@ -158,6 +177,10 @@ register that cannot be read fails the run and changes nothing. Run the collecto
     fields vuln_mosaic fills from NVD, KEV, EPSS and CISA Vulnrichment.
   * **checks:** for Checkov, ZAP and other check IDs, a CVSS vector, from the record or a governed check record, and a
     check record in force that names the check's precondition.
+
+  `info.check_register_template` is a register to fill in, in the format the `check_records` collector reads: one
+  record per check an open finding names with no record in force, carrying a proposal's precondition and rationale
+  and never a decider, date or review date. Read as it stands, every record is a proposal.
 
   The inventory is every node an observer looked at, a declaration names, or an open finding is carried by. The adapter
   decides what is in scope by what it observes, so the Search needs no platform knowledge (`method/coverage.py`).
@@ -216,8 +239,7 @@ A profile is refused (the Search fails) when θ or its rationale is missing, whe
 
 ## Layout
 
-* `tap_plugin/aydlette_vdr/method/`: the method, pure Python with no TAP or Django import. A provider can run it outside
-  TAP.
+* `tap_plugin/aydlette_vdr/method/`: the method, pure Python with no TAP or Django import.
 * `tests/test_conformance.py`: the Appendix B conformance tests the method decides on its own (T1, T4, T6 to T16, T18,
   T19, T23, T28, T32, T34, T35, T38, T40, T43, T44, T48, T54 to T58, T61 to T63, T68 to T70, and the paper's HTTP/2
   scenario). Run them with
@@ -228,8 +250,9 @@ A profile is refused (the Search fails) when θ or its rationale is missing, whe
 ## Not in v0.1
 
 * Observers themselves: the core reads observations; adapters make them (aydlette-vdr-aws-tap has inside-out and outside-in).
-* G6, the scanner-error side of G7, signing, two-tier publication, run records, and the decision queue as a published product. These belong to
-  the pipeline.
+* Writing the outputs as FedRAMP's JSON and VEX: this plugin's, not built yet.
+* Signing and run records (TAP's), the scanner-error side of G7 (TAP's run records), and G6, two-tier publication and
+  the decision queue as a published product (the trust center's).
 * Template inheritance (REQ-IRV-7) beyond what an adapter groups, third-party linked findings (REQ-TPR) and rating
   history (REQ-PAI-2).
 * Panels.

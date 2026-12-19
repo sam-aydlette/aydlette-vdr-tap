@@ -351,3 +351,59 @@ def test_a_narrowing_on_the_grid_holds_until_its_version_or_its_public_senders_c
     assert patch_node(facts, {"deployed_version": "2.3"}).success  # the package itself changed
     r, rec, queue = row()
     assert not rec["in_force"] and "2.3" in rec["state"] and r["irv"] and "disposition-changed" in queue
+
+
+@pytest.mark.spec("req-aydlette-vdr-searches-3")
+def test_the_output_names_every_id_it_cites_and_carries_each_components_evidence(g: Grid):
+    from tap_plugin.aydlette_vdr.searches.pain import aydlette_pain, cited_ids
+
+    g.component("vault", "internal", classified_by="data owner")
+    g.holds("fn", "vault")
+    g.finding("vault", "chk:KMS.1")
+    g.finding("fn", "chk:OPEN.1")
+    out = aydlette_pain(
+        None, {"fedramp_class": "c", "profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default"
+    )  # type: ignore[arg-type]
+    info = out["info"]
+    # Every grid id the rows or the component evidence cite is named, with its type, so no reader needs the grid.
+    cited = cited_ids([out["rows"], info["components"]])
+    assert cited and set(info["names"]) == cited
+    assert info["names"][g.ids["vault"]] == {"name": "vault", "entity_type": "computing_core__host",
+                                             "natural_key": info["names"][g.ids["vault"]]["natural_key"]}  # fmt: skip
+    assert all(n["entity_type"] for n in info["names"].values())
+    # Each component a row is on carries what was declared about it and every observation of it.
+    vault = info["components"][g.ids["vault"]]
+    assert vault["declared"]["exposure_intent"] == "internal" and vault["declared"]["classified_by"] == "data owner"
+    assert vault["declared"]["data"] == ["internal"] and vault["cell"]
+    (held,) = vault["observations"]
+    assert (held["kind"], held["sender"], held["evidence"]) == (
+        "access",
+        g.ids["fn"],
+        "fixture: fixture: fn holds access to vault",
+    )
+    assert set(info["components"]) == {r["component_id"] for r in out["rows"]}
+
+
+@pytest.mark.spec("req-aydlette-vdr-coverage-10")
+def test_coverage_gives_a_register_to_fill_in_for_every_check_with_no_record_in_force(g: Grid):
+    from tap_plugin.aydlette_vdr.check_register import records
+    from tap_plugin.aydlette_vdr.searches.coverage import aydlette_coverage
+
+    g.node("aydlette_vdr__check_record", {"check_id": "chk:PROP.1", "precondition": "credential",
+                                          "rationale": "PROPOSAL, NOT IN FORCE until decided_by, decided_on and "
+                                                       "review_by are filled in. seeded proposal"})  # fmt: skip
+    for check in ("chk:OPEN.1", "chk:PROP.1", "chk:NEW.1"):
+        g.finding("fn", check)
+    out = aydlette_coverage(None, {"profile_id": "aydlette-starter", "now": NOW.isoformat()}, db_alias="default")  # type: ignore[arg-type]
+    template = out["info"]["check_register_template"]
+    # The decided check is left out; the proposal carries its precondition and reason, without the label that marks it a
+    # proposal; the new check carries none.
+    assert template == {"records": [
+        {"check_id": "chk:NEW.1", "precondition": None, "rationale": None, "decided_by": None, "decided_on": None,
+         "review_by": None},
+        {"check_id": "chk:PROP.1", "precondition": "credential", "rationale": "seeded proposal", "decided_by": None,
+         "decided_on": None, "review_by": None},
+    ]}  # fmt: skip
+    # The check_records collector reads it as it stands, and every record is still a proposal: nothing is decided for
+    # anyone.
+    assert [r["decided_by"] for r in records(template)] == [None, None]

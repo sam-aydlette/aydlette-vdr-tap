@@ -18,10 +18,19 @@ from tap_grid.models import Entity, Search
 
 from ..method import coverage as cov
 from ..method import reconcile as rc
+from ..models import CheckRecord
 from .pain import CARRIES, _as_of, _inputs, _pairs, evaluate_rows, load_reconcile_inputs
 from .schema import COVERAGE_INPUT_SCHEMA
 
 VULN_FIELDS = ("vuln_id", "cvss_vector", "cvss_score", "kev", "epss_score", "ssvc_exploitation")
+
+
+def _proposals(*, db_alias: str) -> dict[str, tuple[str | None, str | None]]:
+    """Every check record on the grid's precondition and rationale, by check id: what a template carries over."""
+    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, CheckRecord, db_alias=db_alias)
+    return {
+        cid: (pre or None, why or None) for cid, pre, why in rel.values_list("check_id", "precondition", "rationale")
+    }
 
 
 def aydlette_coverage(search: Search, inputs: dict[str, Any], *, db_alias: str, layer: str = "full") -> dict[str, Any]:
@@ -76,6 +85,8 @@ def aydlette_coverage(search: Search, inputs: dict[str, Any], *, db_alias: str, 
             "profile": block["profile"],
             "evaluated_at": now.isoformat(),
             "inventory_basis": "every node an observer looked at, a declaration names, or an open finding is carried by",
+            # A register to fill in for the checks with no record in force: never in force as it stands.
+            "check_register_template": cov.register_template(rows, _proposals(db_alias=db_alias)),
         },
         "warnings": warnings,
     }

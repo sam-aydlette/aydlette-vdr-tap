@@ -50,9 +50,9 @@ Each requirement groups the paper's requirements for one part of the method. Its
 | req-aydlette-vdr-pain | [Impact (PAIN)](#impact-pain) | In Development | Three layers: inputs, a governed combining function, a governed mapping onto the rules' scale. |
 | req-aydlette-vdr-clock | [The Clock](#the-clock) | In Development | Start from first evaluation, carried forward; a verified mitigation starts a new clock; the overdue limit never resets. |
 | req-aydlette-vdr-dispositions | [Dispositions](#dispositions) | In Development | Decision records with deciders and review dates; false positives, mitigations, vendor dependency and VEX. |
-| req-aydlette-vdr-gates | [Gates](#gates) | In Development | G1 to G5 and G7 per finding; G6 and the build side of G7 are the pipeline's; gate modes and team scoping are not built. |
+| req-aydlette-vdr-gates | [Gates](#gates) | In Development | G1 to G5 and G7 per finding; G6 is the trust center's and the scanner side of G7 is TAP's run records; gate modes and team scoping are not built. |
 | req-aydlette-vdr-governance | [Governed Profiles](#governed-profiles) | In Development | Governed values in a validated, versioned profile; a missing or invalid one fails; every output names its digest. |
-| req-aydlette-vdr-publication | [Publication And The Queue](#publication-and-the-queue) | In Development | The decision queue and its rates are built; signing, schemas, tiers, run history and assessor input are the pipeline's. |
+| req-aydlette-vdr-publication | [Publication And The Queue](#publication-and-the-queue) | In Development | The decision queue and its rates are built; the FedRAMP report JSON and VEX are this plugin's to write (not built), TAP signs them, the trust center publishes the tiers, TAP's run records are the run history, and assessor input has no owner yet. |
 | req-aydlette-vdr-third-party | [Third-Party Resources](#third-party-resources) | Backlog | Not built: upstream findings, split responsibility and upstream-control lapses. |
 | req-aydlette-vdr-searches | [Searches](#searches) | Implemented | Four module Searches (findings, summary, reconciliation, coverage), shipped as GRIFT nodes with their schemas. |
 | req-aydlette-vdr-bridge | [fedramp_20x_vdr Evaluations](#fedramp20xvdr-evaluations) | Implemented | The vdr_evaluations collector writes IRV and LEV as scheme `aydlette`; only reconciled unreachability is backed. |
@@ -453,7 +453,7 @@ RID: `req-aydlette-vdr-gates`
 
 Status: `In Development`
 
-Every evaluated finding carries G1 (KEV past due), G2 (top-rated, reachable, likely exploitable, undecided), G3 (past its timeframe), G4 (undeclared exposure), G5 (missing or contradicting declarations) and G7 (missing or stale observations, or a missing or stale shared feed, which fails G7 for every finding). The summary Search aggregates them. G6 (build integrity) and the scanner-error side of G7 are the publication pipeline's, and every output lists them as not evaluated. Gate modes, team-scoped blocking and planted-condition drills are not built.
+Every evaluated finding carries G1 (KEV past due), G2 (top-rated, reachable, likely exploitable, undecided), G3 (past its timeframe), G4 (undeclared exposure), G5 (missing or contradicting declarations) and G7 (missing or stale observations, or a missing or stale shared feed, which fails G7 for every finding). The summary Search aggregates them. G6 (build integrity) is the trust center's and the scanner-error side of G7 is TAP's run records, and every output lists them as not evaluated. Gate modes, team-scoped blocking and planted-condition drills are not built.
 
 #### From the paper
 
@@ -474,7 +474,7 @@ Every evaluated finding carries G1 (KEV past due), G2 (top-rated, reachable, lik
 | req-aydlette-vdr-gates-1 | KEV past due fails G1 even when protected | Implemented | T10: Known-exploited finding recorded as protected by a control, past its catalog due date. Then: G1 fails. | `test_t10_kev_past_catalog_due_date_fails_g1_even_when_protected`, `test_kev_past_its_due_date_fails_g1_on_the_grid` |
 | req-aydlette-vdr-gates-2 | Top-rated reachable likely exploitable fails G2 | Implemented | REQ-GAT-1:  | `test_g2_top_rated_reachable_likely_exploitable_without_disposition` |
 | req-aydlette-vdr-gates-3 | Past timeframe fails G3 | Implemented | T11: Finding past the timeframe the rules assign to its combination, no disposition. Then: G3 fails. | `test_t11_past_timeframe_without_disposition_fails_g3` |
-| req-aydlette-vdr-gates-4 | Integrity failure blocks publication | Backlog | T17, T20: An output built from one inventory while another is published fails G6; nothing new is published and a status record names the failure. | G6 belongs to the publication pipeline, not this plugin. |
+| req-aydlette-vdr-gates-4 | Integrity failure blocks publication | Backlog | T17, T20: An output built from one inventory while another is published fails G6; nothing new is published and a status record names the failure. | G6 belongs to the trust center, which publishes, not this plugin. |
 | req-aydlette-vdr-gates-5 | Detect-and-recover publishes the recovery | Backlog | T21: A gate in detect-and-recover mode lets the build proceed and publishes the finding, a queue item and its recovery clock. | Gate modes are not modeled (REQ-GAT-4). |
 | req-aydlette-vdr-gates-6 | Gates block only the owning team | Backlog | T51: G4 fails for a component owned by team A. Then: Team A’s deploys are held. Team B deploys. | No team ownership is modeled (REQ-GAT-3). |
 | req-aydlette-vdr-gates-7 | A stale vulnerability database fails G7 for all | Implemented | T52: The shared vulnerability database is stale. Then: G7 fails for every team. The prediction feed is stale when the newest prediction date among the advisories open findings concern is older than the governed `feed_max_age_hours` (default 48), and missing when none carries one; a KEV catalog none of them was read from is missing too. Every output publishes the feeds block. | `test_t52_a_stale_or_missing_feed_fails_g7_for_every_finding`, `test_feed_status_reads_the_newest_date_and_the_kev_catalog` |
@@ -515,7 +515,7 @@ RID: `req-aydlette-vdr-publication`
 
 Status: `In Development`
 
-Every row carries its decision-queue items (kind, subject, opening time, why a person decides, options). The summary Search counts each item once, with reconciliation's own (over-declared components, undeclared flows, raised criticality), and publishes each kind's rate out of what the paper counts it against: findings evaluated, components reconciled, flows checked, or dispositions read. It also publishes the count of findings the public tier withholds. Publishing itself (signing, FedRAMP report schemas, VEX, the two tiers, the run history and assessor input) happens in the publication pipeline, not in this plugin.
+Every row carries its decision-queue items (kind, subject, opening time, why a person decides, options). The summary Search counts each item once, with reconciliation's own (over-declared components, undeclared flows, raised criticality), and publishes each kind's rate out of what the paper counts it against: findings evaluated, components reconciled, flows checked, or dispositions read. It also publishes the count of findings the public tier withholds. This plugin is to write its outputs in FedRAMP's report schemas and VEX (not built yet); TAP signs them and the trust center publishes the two tiers. TAP's run records are the run history. Assessor input has no owner yet.
 
 #### From the paper
 
@@ -536,9 +536,9 @@ Every row carries its decision-queue items (kind, subject, opening time, why a p
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
 | req-aydlette-vdr-publication-1 | Queue items and rates are published | Implemented | REQ-QUE-1: Each queue item has kind, subject, opened_at, why and options; the summary publishes each kind's rate with its denominator and names the denominator (`out_of`). | Queue fields asserted in several tests; rates in `test_the_summary_counts_gates_the_queue_and_the_withheld_tier` (grid) |
-| req-aydlette-vdr-publication-2 | The public tier withholds open IRV and LEV | In Development | T26: The summary counts open findings that are both IRV and LEV, which the public tier must neither list nor count. | The count is built (`public_tier_withheld`); the tiers themselves are the pipeline's. |
-| req-aydlette-vdr-publication-3 | A missed run is published | Backlog | T73: A scheduled run does not start. Then: A missed run is published for its slot. The history does not show a clean day. | REQ-PUB-5: the pipeline's run history. |
-| req-aydlette-vdr-publication-4 | Assessor text matches its signed record | Backlog | T74: The text of an assessor finding in an output differs from the assessor’s signed record. Then: The build fails. | REQ-ASR-1: the pipeline's assessor input port. |
+| req-aydlette-vdr-publication-2 | The public tier withholds open IRV and LEV | In Development | T26: The summary counts open findings that are both IRV and LEV, which the public tier must neither list nor count. | The count is built (`public_tier_withheld`); the tiers themselves are the trust center's. |
+| req-aydlette-vdr-publication-3 | A missed run is published | Backlog | T73: A scheduled run does not start. Then: A missed run is published for its slot. The history does not show a clean day. | REQ-PUB-5: TAP's schedules and run records. |
+| req-aydlette-vdr-publication-4 | Assessor text matches its signed record | Backlog | T74: The text of an assessor finding in an output differs from the assessor’s signed record. Then: The build fails. | REQ-ASR-1: an assessor input port, not yet owned. |
 | req-aydlette-vdr-publication-5 | A run records what it evaluated with | Implemented | REQ-PUB-5: the evaluations collector's report carries a run record: the profile (id, version, digest), the rules rows and when they were read, the feeds block, and how many findings and rows it rated. TAP's job record holds the run id, start and end, conclusion, and the plugin's release, commit and source hash. | `test_a_run_records_the_profile_rules_feeds_and_counts_it_evaluated_with` (grid). A run that fails before it evaluates (no governed profile) has only TAP's record, with its error. |
 
 ### Third-Party Resources
@@ -587,6 +587,7 @@ Status: `Implemented`
 | --- | --- | :---: | --- | --- |
 | req-aydlette-vdr-searches-1 | Every runner ships a node with its schema | Implemented |  | `test_every_runner_ships_a_search_node_with_its_schema` |
 | req-aydlette-vdr-searches-2 | Runner keys are in the manifest | Implemented |  | `test_runner_keys_are_declared_in_the_manifest` |
+| req-aydlette-vdr-searches-3 | The findings output checks by hand without the grid | Implemented | `aydlette-pain` names every grid id it cites (name, type, natural key) and carries, for each component its rows are on, what was declared about it, its Figure 6 cell, every observation of it (any kind) with observer, answer, time, sender and evidence, and the declared flows into it. | `test_the_output_names_every_id_it_cites_and_carries_each_components_evidence` (grid) |
 
 ### fedramp_20x_vdr Evaluations
 ----
@@ -638,6 +639,7 @@ Without a prerequisite the method takes the worst case, fails a gate or queues a
 | req-aydlette-vdr-coverage-7 | Advisory feeds apply to advisories only | Implemented |  | `test_advisory_feeds_apply_only_to_advisories_and_checks_need_a_band`, `test_advisory_ids` |
 | req-aydlette-vdr-coverage-8 | No advisories is not applicable | Implemented |  | `test_no_advisories_is_not_applicable_rather_than_failing` |
 | req-aydlette-vdr-coverage-9 | Gaps are listed worst first | Implemented |  | `test_summary_lists_gaps_worst_first` |
+| req-aydlette-vdr-coverage-10 | A register to fill in for undecided checks | Implemented | REQ-LEV-10: `aydlette-coverage` gives, in the format the `check_records` collector reads, one record per check an open finding names with no record in force, carrying a proposal's precondition and rationale and never a decider, date or review date; read as it stands, every record is a proposal. | `test_coverage_gives_a_register_to_fill_in_for_every_check_with_no_record_in_force` (grid) |
 
 ### The Method On A Grid
 ----
@@ -649,9 +651,11 @@ Every path runs on a grid, not only on pure data, including the advisory path. T
 
 The scanner grid fixture (`tests/scanner_grid.py`) does the same with findings shaped like two scanners' output: a Tenable Security Center vulnerability-details response and a Qualys VM host-detection list with its knowledge base, both simulated from the vendors' documented formats. A harness in the tests reads each export and writes the findings a scanner adapter would: one per detection, open or resolved, carried by the host it was found on, concerning each CVE it names, with the scanner's severity as a fact. It is a harness, not an integration: this plugin ships no Tenable or Qualys adapter. Everything after the findings are written is the shipped code.
 
+The grype test (`tests/test_grid_grype.py`) writes nothing a scanner would: grype's own reader, planner and document builder (unified-systems-com/grype-tap) read the packages on the grid and submit grype's batch from a native Grype document grype records for its own tests. Only the step that runs the Grype binary is replaced. It skips where grype is not installed, like the vuln_mosaic tests.
+
 #### Implementation
 
-`tests/cve_grid.py`, `tests/test_grid_cve.py`; data in `tests/fixtures/cve_grid/`. `tests/scanner_grid.py`, `tests/test_grid_scanners.py`; data in `tests/fixtures/scanners/`.
+`tests/cve_grid.py`, `tests/test_grid_cve.py`; data in `tests/fixtures/cve_grid/`. `tests/scanner_grid.py`, `tests/test_grid_scanners.py`; data in `tests/fixtures/scanners/`. `tests/test_grid_grype.py`; data from grype's own test fixtures.
 
 #### Acceptance Criteria
 
@@ -671,6 +675,8 @@ The scanner grid fixture (`tests/scanner_grid.py`) does the same with findings s
 | req-aydlette-vdr-grid-12 | Evidence lowers scanner findings | Implemented | A network flaw behind authenticated ingress takes Modified Privileges Required Low and its prediction makes it NLEV; the same flaw on a backed internal host takes Modified Attack Vector Adjacent; a low prediction makes a local flaw NLEV on either scanner. Each lands in the NLEV column with its longer deadline. | `test_evidence_moves_scanner_findings_out_of_the_urgent_column` (grid) |
 | req-aydlette-vdr-grid-13 | What a scanner cannot say takes the worst case | Implemented | A finding on an undeclared host is unresolved; a plugin with no CVE has unknown access and takes impact from the scanner's severity; a CVE with no vector and no score stays LEV; an unconfirmed detection and one that was fixed and came back are open. | `test_what_the_scanner_or_the_inventory_cannot_say_takes_the_worst_case` (grid) |
 | req-aydlette-vdr-grid-14 | A finding with several CVEs is one evaluation | Implemented | A scanner result naming two CVEs is two rated rows and one fedramp_20x_vdr evaluation, at the worse answer of each factor; only findings on a host whose perimeter is backed are handed over as not reachable; a result naming no CVE is rated and not handed over. | `test_the_bridge_writes_one_evaluation_per_scanner_finding_at_its_worst` (grid) |
+| req-aydlette-vdr-grid-15 | A scanner plugin's own findings are rated | Implemented | grype's reader, planner and document builder, on grype's own recorded output, write findings keyed by advisory and package with no host; each is rated once on the host that installs its package (fedramp_20x_vdr's reach), grype's KEV entry and EPSS score decide LEV, and a backed internal host's findings leave the urgent column. | `test_every_finding_grype_writes_is_rated_on_the_host_that_installs_its_package` (grid, grype) |
+| req-aydlette-vdr-grid-16 | What a scanner plugin does not write takes the worst case | Implemented | grype writes no CVSS vector, no severity the method reads and no detection time: the severity band is the worst case and the clock starts at the first evaluation, each with a basis that says so. | `test_what_grype_does_not_write_takes_the_worst_case` (grid, grype) |
 
 ## Paper Coverage
 
@@ -851,6 +857,61 @@ Every requirement in Appendix A and every test in Appendix B, and where this spe
 | REQ-PUB-5 | req-aydlette-vdr-publication |
 | REQ-ASR-1 | req-aydlette-vdr-publication |
 | REQ-QUE-1 | req-aydlette-vdr-publication |
+
+## FedRAMP Crosswalk
+
+Each rule in FedRAMP's Vulnerability Detection and Response rules (FedRAMP Consolidated Rules for 2026, version 33: the
+`VDR-*` and `VER-*` rules), the acceptance criteria above that meet it, and, where this plugin does not, who does.
+`Met` means the criteria named are `Implemented` and together cover the rule's statement for what this plugin produces;
+`Part` names the part met and the rest; `Not here` names who meets it. This plugin rates findings and is to write them as
+FedRAMP's JSON (REQ-PUB-3, not built). Detection, credentials, scheduling, run records and signing are TAP's and its
+plugins' (aydlette-vdr-aws-tap turns their AWS facts into this plugin's inputs); the provider's own processes are the
+provider's; publication and history are the trust center's, which reads the signed outputs and never this plugin. `tests/test_spec.py` checks that every criterion named here exists and
+that a `Met` row names only `Implemented` ones.
+
+| FedRAMP rule | Force | Here | Criteria | Not here, or the rest |
+| --- | --- | --- | --- | --- |
+| VDR-CSO-DET Vulnerability Detection | MUST | Not here | | Scanner plugins and adapters write the findings; one finding stream takes them all (req-aydlette-vdr-sources-2). |
+| VDR-CSO-RES Vulnerability Response | MUST | Part | req-aydlette-vdr-sources-2, req-aydlette-vdr-clock-8, req-aydlette-vdr-dispositions-11 | Evaluating, tracking by clock and recording dispositions are here; mitigating and remediating are the provider's; reporting is the FedRAMP JSON this plugin is to write (not built), signed by TAP and published by the trust center. |
+| VDR-CSO-FAV Failures Are Vulnerabilities | MUST | Part | req-aydlette-vdr-reconcile-13, req-aydlette-vdr-gates-7 | Stale or missing observations and feeds fail G7 and are published; they are not opened as findings. The scanner side of G7 is TAP's run records. |
+| VDR-CSO-DFR Design For Resilience | SHOULD | Not here | | The provider's architecture. |
+| VDR-CSO-ADT Automate Detection | SHOULD | Not here | | Scanner plugins and the adapters' observers run as collectors. |
+| VDR-CSO-DAC Detect After Changes | SHOULD | Not here | | TAP's schedules run detection; the provider sets them. Change-driven re-evaluation here is Backlog (req-aydlette-vdr-irv-7). |
+| VDR-CSO-MSP Maintain Security | SHOULD NOT | Not here | | The outside-in observer sends one unauthenticated request and is flagged when allowlisted (req-aydlette-vdr-reconcile-9); nothing here weakens a resource. |
+| VDR-CSO-AKE Avoid KEVs | SHOULD NOT | Not here | | A deploy gate in the provider's own CI. G1 here fails a KEV past its due date (req-aydlette-vdr-gates-1). |
+| VDR-CSO-SIR Sampling | MAY | Not here | | The scanners' choice. |
+| VDR-TFR-NMV Non-Machine Verification and Validation | MUST (B+) | Not here | | The provider's process. A non-machine finding is rated NIRV here (req-aydlette-vdr-sources-1). |
+| VDR-TFR-PDD Persistent Drift Detection | SHOULD | Not here | | Scan scheduling. |
+| VDR-TFR-PCD Persistently Complete Detection | SHOULD | Not here | | Scan scheduling. |
+| VDR-TFR-PSD Persistent Sample Detection | SHOULD | Not here | | Scan scheduling. |
+| VDR-TFR-MVX Persistent Machine Verification and Validation for 20x | SHOULD | Not here | | Scan scheduling. Observations older than the freshness window fail G7 here (req-aydlette-vdr-reconcile-13). |
+| VDR-TFR-MVF Persistent Machine Verification and Validation for Rev5 | SHOULD | Not here | | As above. |
+| VDR-TFR-PVR Mitigation and Remediation Expectations | SHOULD | Met | req-aydlette-vdr-rules-2, req-aydlette-vdr-clock-8, req-aydlette-vdr-gates-3 | Each finding's due date comes from fedramp_20x_vdr's rule rows for its PAIN, IRV and LEV; past it fails G3. |
+| VDR-TFR-RMN Remaining Vulnerabilities | SHOULD | Not here | | The provider's routine operations. |
+| VDR-TFR-KEV Remediate KEVs | SHOULD | Met | req-aydlette-vdr-clock-5, req-aydlette-vdr-gates-1 | A KEV due date caps the deadline, and a KEV past due fails G1 even when protected. |
+| VER-FRP-ARP Additional Requirements | MAY | Not here | | FedRAMP's. |
+| VER-FRP-ADV Sensitive Details | MAY | Not here | | FedRAMP's. Every basis is in the output for a provider to share. |
+| VER-AGM-RVR Review Vulnerability Reports | SHOULD | Not here | | Agencies'. |
+| VER-AGM-MAP Maintain Agency Plans of Action and Milestones | SHOULD | Not here | | Agencies'. |
+| VER-EVA-ELX Evaluate Exploitability | MUST | Met | req-aydlette-vdr-lev-1, req-aydlette-vdr-lev-2, req-aydlette-vdr-lev-3, req-aydlette-vdr-lev-4, req-aydlette-vdr-lev-19, req-aydlette-vdr-env-1 | |
+| VER-EVA-EIR Evaluate Internet-Reachability | MUST | Met | req-aydlette-vdr-irv-1, req-aydlette-vdr-irv-9, req-aydlette-vdr-irv-10, req-aydlette-vdr-irv-11, req-aydlette-vdr-reconcile-1, req-aydlette-vdr-reconcile-2 | |
+| VER-EVA-EPA Estimate Potential Agency Impact | MUST | Met | req-aydlette-vdr-pain-2, req-aydlette-vdr-pain-4, req-aydlette-vdr-pain-10, req-aydlette-vdr-pain-11, req-aydlette-vdr-pain-12, req-aydlette-vdr-rules-1 | Ratings are N0 to N5 on the rules' scale. |
+| VER-EVA-AIA Assume It's Automatable | MUST | Part | req-aydlette-vdr-lev-2, req-aydlette-vdr-lev-4 | Missing evidence is LEV. With the SSVC overlay on, a recorded `Automatable: no` only takes away the floor (req-aydlette-vdr-lev-11): KEV and observed exploitation still decide first, and NLEV still needs a prediction score below θ or a governed override. Part: the source and time of the recorded value are not yet published (req-aydlette-vdr-lev-15), and with no recorded value the severity vector is read in its place (REQ-LEV-7). |
+| VER-EVA-GRV Group Vulnerabilities | SHOULD | Part | req-aydlette-vdr-irv-8 | A result matching several components is grouped and rated at its most exposed member. Grouping across findings is not built. |
+| VER-EVA-EFP Evaluate False Positives | SHOULD | Met | req-aydlette-vdr-dispositions-3, req-aydlette-vdr-dispositions-5, req-aydlette-vdr-pain-13 | A false positive is a decided disposition, a VEX one only while the statement holds for the deployed version. |
+| VER-EVA-EFA Evaluation Factors | SHOULD | Part | req-aydlette-vdr-pain-17, req-aydlette-vdr-irv-1, req-aydlette-vdr-lev-1, req-aydlette-vdr-lev-18, req-aydlette-vdr-lev-24, req-aydlette-vdr-lev-10 | Criticality, reachability, exploitability, privilege, proximate vulnerabilities (the precondition chain) and known threats (KEV, observed exploitation) are factors here. Detectability and prevalence are not factors in this method. |
+| VER-RPT-PER Persistent Reporting | MUST | Not here | | The trust center publishes; this plugin is to write each report as FedRAMP's JSON (not built), and TAP signs it. |
+| VER-RPT-VDT Vulnerability Details | MUST | Part | req-aydlette-vdr-clock-7, req-aydlette-vdr-clock-6, req-aydlette-vdr-searches-3, req-aydlette-vdr-dispositions-11 | Per finding: its source and key, detection and first-evaluation times, IRV, LEV, the current PAIN, whether it is overdue or likely to be, dispositions and every basis. Historical ratings and past and planned reductions come from the series of signed outputs: the trust center's. |
+| VER-RPT-AVI Accepted Vulnerability Info | MUST | Part | req-aydlette-vdr-clock-1, req-aydlette-vdr-dispositions-14 | An accepted finding carries IRV, LEV and PAIN, and its state says it is accepted. Why it is accepted, and the report, are the provider's and the trust center's. |
+| VER-RPT-NID Responsible Disclosure | MUST NOT | Part | req-aydlette-vdr-publication-2 | The summary counts what a public tier would withhold; the tiers themselves are the trust center's. |
+| VER-RPT-HLO High-Level Overviews | SHOULD | Not here | | The trust center. `aydlette-summary` gives the counts. |
+| VER-RPT-RPD Responsible Public Disclosure | MAY | Not here | | The provider's. |
+| VER-TFR-MHR Monthly Activity Report | MUST | Not here | | The trust center. |
+| VER-TFR-MAV Mark Accepted Vulnerabilities | MUST | Met | req-aydlette-vdr-clock-1, req-aydlette-vdr-rules-2 | Past the overdue limit read from the rules, a finding is accepted. |
+| VER-TFR-MRH Historical Activity | SHOULD | Not here | | History: the trust center, from the series of signed outputs. |
+| VER-TFR-EVU Evaluate Vulnerabilities Quickly | SHOULD | Met | req-aydlette-vdr-rules-4, req-aydlette-vdr-clock-7 | Each row's evaluation window comes from the rules and says whether the first evaluation was late. |
+| VER-TFR-IRI Internet-Reachable Incidents | MAY | Not here | | The provider's incident process. G2 here fails a top-rated reachable likely exploitable finding (req-aydlette-vdr-gates-2). |
+| VER-TFR-NRI Non-Internet-Reachable Incidents | MAY | Not here | | The provider's incident process. |
 
 ## Future
 
