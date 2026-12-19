@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 No migration, and no rating changes for the same grid: what changes is what the outputs carry.
 
