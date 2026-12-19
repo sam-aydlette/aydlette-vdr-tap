@@ -26,7 +26,8 @@ Timeframes and the maximum overdue period come from `fedramp_20x_vdr`'s seeded r
 To run it on AWS, start from aydlette-vdr-aws-tap's example boot record (its README, "Quickstart").
 
 The core never asks how an observation was made. An adapter turns a platform's facts into these nodes; for AWS that is
-[aydlette-vdr-aws-tap](https://github.com/sam-aydlette/aydlette-vdr-aws-tap), which reads aws_core's nodes.
+[aydlette-vdr-aws-tap](https://github.com/sam-aydlette/aydlette-vdr-aws-tap), which reads aws_core's nodes. Declarations
+can also come from the dimensions on a component's own node ("Declarations from dimensions").
 
 ## Who owns what
 
@@ -36,12 +37,50 @@ accepted), the gates, and a snapshot with every rating's basis. Its outputs are 
 
 | Owner | Owns |
 |---|---|
-| The provider | Its facts (declarations, through tags or its own tag names), its decisions (accept, false positive, VEX, why) and its actions (fix, mitigate, design, incidents) |
+| The provider | Its facts (declarations, as dimensions on its own nodes or through an adapter), its decisions (accept, false positive, VEX, why) and its actions (fix, mitigate, design, incidents) |
 | TAP and its plugins | Detection, every credential, the grid and its history, schedules and run records, signing the outputs, FedRAMP's rule rows (`fedramp_20x_vdr`) |
 | An adapter (aydlette-vdr-aws-tap for AWS) | Turning a platform's facts into this plugin's inputs |
 | A trust center | Publishing the signed outputs: the two tiers, history, monthly reports. It reads the outputs, never this plugin |
 
 The FedRAMP crosswalk in `specs/` names the owner of each `VDR-*` and `VER-*` rule.
+
+## Declarations from dimensions
+
+The grid is the inventory, so a component's declaration can sit on its own node as dimensions, whichever plugin wrote
+the node. The `aydlette_vdr:declarations` collector reads them and writes one declaration for each node that carries
+any of them, pointing at that node. Each computing_core application flow gives a declared flow from each of its senders
+to each of its receivers, carrying the data classes the flow's own dimensions state. Run it before `vdr_evaluations`.
+
+The plugin ships these dimensions:
+
+| Dimension | Values |
+|---|---|
+| `aydlette.exposure_intent` | `public-edge`, `public-backed`, `internal` |
+| `aydlette.exposure_rationale` | one sentence, any text |
+| `aydlette.data` | one or more of `public`, `internal`, `pii`, `cui`, comma-separated (on a component, or on an application flow for what it carries) |
+| `aydlette.criticality` | `critical`, `high`, `moderate`, `low` |
+| `aydlette.agency_scope` | `none`, `one`, `many` |
+| `aydlette.metadata_reason` | on an application flow that carries no data class: why it is metadata only |
+
+A provider that already classifies its nodes under its own dimensions maps them in the collector's run configuration,
+so nothing is relabeled:
+
+```json
+{"keys": {"data": "dataclass.customer"}, "values": {"data": {"data": "pii", "logs": "internal"}}}
+```
+
+`keys` names the dimension for a field (`exposure_intent`, `exposure_rationale`, `data`, `criticality`, `agency_scope`,
+`metadata_reason`); a field it leaves out is read from the plugin's own dimension. `values` maps the provider's values
+onto the method's; a value not in the map is read as it stands. A value that is still not the method's is dropped and
+named in the declaration's note, never guessed at: the field reads as not declared (G5 for intent and data, critical and
+many agencies for tier and scope). A node with no declaring dimension is not declared, and its findings are rated by
+what the observers saw. A declaration the dimensions no longer give is deleted on the next run. A grid holds one
+configuration of this collector; with more it refuses to run.
+
+Two limits. Dimensions do not say who decided, so who classified the data and who judged criticality are published as
+not recorded. And TAP today rebuilds a node's dimensions when a collector re-reads it, so a dimension set by hand on a
+collected node (an AWS resource, a scanned host) is gone after the next collection; on those nodes, declare through an
+adapter (for AWS, aydlette-vdr-aws-tap's tags) until TAP keeps them (unified-systems-com/tap#2066).
 
 ## Reconciliation (Figure 6)
 

@@ -42,7 +42,7 @@ Each requirement groups the paper's requirements for one part of the method. Its
 | --- | --- | :---: | --- |
 | req-aydlette-vdr-rules | [Rules As Data](#rules-as-data) | In Development | Timeframes, the overdue limit and the impact scale come from fedramp_20x_vdr's seeded rows; every output records them. |
 | req-aydlette-vdr-sources | [One Finding Stream](#one-finding-stream) | In Development | Every open compliance finding is evaluated, with or without a CVE; SDR entries and control-statement findings are not built. |
-| req-aydlette-vdr-declarations | [Component Declarations](#component-declarations) | In Development | Exposure intent, data classification, criticality tier and agency scope per component, with who decided; no defaults. |
+| req-aydlette-vdr-declarations | [Component Declarations](#component-declarations) | In Development | Exposure intent, data classification, criticality tier and agency scope per component, read from the dimensions on its node, with who decided; no defaults. |
 | req-aydlette-vdr-reconcile | [Reconciliation](#reconciliation) | Implemented | Figure 6: declared intent and flows against what the observers saw; G4, G5 and G7; flows carry classification. |
 | req-aydlette-vdr-irv | [Internet Reachability](#internet-reachability) | In Development | Figure 5: an undeclared component is IRV unless both observers cover it and find no path; narrowing and tested deflection lower it until what they rest on is contradicted. |
 | req-aydlette-vdr-lev | [Likely Exploitability](#likely-exploitability) | In Development | Figure 7 and the SSVC overlay, first match deciding; θ governed; overrides only by disposition. |
@@ -121,7 +121,7 @@ RID: `req-aydlette-vdr-declarations`
 
 Status: `In Development`
 
-A `aydlette_vdr__declaration` stamps a component's node with its exposure intent (public-edge, public-backed, internal), data classification (public, internal, PII, CUI), criticality tier (critical, high, moderate, low) and agency scope (none, one, many), and names who classified the data and who judged criticality. There is no default: a missing intent or classification fails G5, a missing tier is critical, a missing scope is many agencies, and a missing decider is published as not recorded. Several declarations on one node merge to the most exposed and most sensitive. An adapter writes declarations; for AWS, aydlette-vdr-aws-tap reads them from tags, and its `Component` tag is the template identifier of REQ-IRV-7.
+A `aydlette_vdr__declaration` stamps a component's node with its exposure intent (public-edge, public-backed, internal), data classification (public, internal, PII, CUI), criticality tier (critical, high, moderate, low) and agency scope (none, one, many), and names who classified the data and who judged criticality. There is no default: a missing intent or classification fails G5, a missing tier is critical, a missing scope is many agencies, and a missing decider is published as not recorded. Several declarations on one node merge to the most exposed and most sensitive. The grid is the canonical inventory, so a declaration is read from the dimensions on the component's own node: the `declarations` collector writes one declaration for each node that carries an exposure intent, data classification, criticality or agency scope dimension, and one declared flow for each sender and receiver of a computing_core application flow, carrying the data classes the flow's dimensions state. The plugin ships its own dimensions (`aydlette.*`); a run configuration maps a provider's own dimensions and values onto them. A value that is not the method's is dropped and named, never guessed at. Dimensions do not say who decided, so the decider is published as not recorded. An adapter may also write declarations; for AWS, aydlette-vdr-aws-tap reads them from tags, and its `Component` tag is the template identifier of REQ-IRV-7.
 
 #### From the paper
 
@@ -132,7 +132,7 @@ A `aydlette_vdr__declaration` stamps a component's node with its exposure intent
 
 #### Implementation
 
-`models/declaration.py`; `method/evaluate.py` (`merge_declarations`, `declaration_gaps`, `classification`).
+`models/declaration.py`; `method/evaluate.py` (`merge_declarations`, `declaration_gaps`, `classification`); `declare.py` and `collectors/declarations/` (declarations and declared flows from dimensions); `grift/dimension.grift.json` (the plugin's dimensions).
 
 #### Acceptance Criteria
 
@@ -145,6 +145,11 @@ A `aydlette_vdr__declaration` stamps a component's node with its exposure intent
 | req-aydlette-vdr-declarations-5 | Public-backed is IRV and not publicly exposed | Implemented | T63: A component declared public-backed: its findings are IRV, and it is published as not publicly exposed. | `test_t63_public_backed_is_irv`, `test_t63_public_backed_is_not_publicly_exposed` |
 | req-aydlette-vdr-declarations-6 | Merged declarations take the worst | Implemented | REQ-IRV-1: Several declarations on one component merge to the most exposed intent and the most sensitive classification. | `test_merge_takes_most_exposed_and_most_sensitive` |
 | req-aydlette-vdr-declarations-7 | A templated resource inherits | Backlog | T37: An autoscaled instance carrying a template label resolves to the template's component and takes its exposure intent. | The AWS adapter's `Component` tag shares one declaration across resources (aws spec); the core has no template-label resolution of its own. |
+| req-aydlette-vdr-declarations-8 | Dimensions declare a component | Implemented | REQ-IRV-1, REQ-PAI-3: A node carrying the plugin's declaration dimensions gets a declaration with their values, pointing at it; who decided is not recorded. | `test_a_nodes_own_dimensions_declare_it`, `test_who_decided_is_published_as_not_recorded`, `test_dimensions_and_application_flows_become_declarations_and_declared_flows` |
+| req-aydlette-vdr-declarations-9 | A provider's own dimensions count | Implemented | A run configuration names the dimension for a field and maps the provider's values onto the method's; an unnamed field is read from the plugin's own dimension; each value read through the mapping is named in the note. | `test_a_providers_own_dimensions_and_values_count_through_the_mapping`, `test_a_field_the_mapping_does_not_name_is_read_from_the_plugins_own_dimension`, `test_a_providers_own_dimension_counts_through_the_mapping` |
+| req-aydlette-vdr-declarations-10 | An unknown value is dropped, never guessed | Implemented | A dimension value outside the method's vocabulary leaves the field undeclared (G5 for intent and data, critical and many for tier and scope) and is named in the note; a node with no declaring dimension is not declared and is left to the observers. | `test_a_value_that_is_not_the_methods_is_dropped_and_named_never_guessed`, `test_a_node_with_no_declaring_dimension_is_not_declared` |
+| req-aydlette-vdr-declarations-11 | An application flow declares a flow | Implemented | REQ-PAI-5: Each sender and receiver of a computing_core application flow get a declared flow carrying the data classes the flow's dimensions state, or its metadata-only reason. | `test_an_application_flow_declares_a_flow_from_each_sender_to_each_receiver`, `test_a_flow_that_carries_nothing_takes_its_metadata_reason_and_one_without_ends_is_counted`, `test_dimensions_and_application_flows_become_declarations_and_declared_flows` |
+| req-aydlette-vdr-declarations-12 | A declaration no longer given is deleted | Implemented | A declaration or declared flow the dimensions no longer give is deleted on the next run. | `test_a_declaration_or_flow_no_longer_given_is_deleted`, `test_a_dimension_someone_removes_stops_declaring_on_the_next_run` |
 
 ### Reconciliation
 ----

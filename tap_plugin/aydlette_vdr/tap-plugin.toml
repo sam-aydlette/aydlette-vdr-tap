@@ -33,6 +33,8 @@ FLOW_SOURCE__aydlette_vdr = "edges/FLOW_SOURCE__aydlette_vdr.edge.json"
 FLOW_TARGET__aydlette_vdr = "edges/FLOW_TARGET__aydlette_vdr.edge.json"
 
 [grift]
+# The declaration dimensions: core imports every plugin's dimension bundle before any other bundle, on every boot.
+dimension = "grift/dimension.grift.json"
 profiles = "grift/profiles.grift.json"
 searches = "grift/searches.grift.json"
 

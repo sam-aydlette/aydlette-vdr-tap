@@ -1,0 +1,129 @@
+{
+  "metadata": {
+    "grift_version": "1",
+    "spine_version": 2,
+    "type_versions": {
+      "batch": 2,
+      "dimension": 1
+    }
+  },
+  "_reserved": {},
+  "batches": [
+    {
+      "batch_entity": {
+        "entity_id": "01a28e7b-c8de-771f-88e1-bdc9e6a96db7",
+        "entity_type": "batch",
+        "name": "Aydlette VDR Dimensions v0.1.0",
+        "dimensions": {}
+      },
+      "batch_node": {
+        "source": "plugins.aydlette_vdr.grift.dimension",
+        "name": "Aydlette VDR Dimensions v0.1.0",
+        "description": "The dimensions a component's declaration is read from when a provider has none of its own for a field: exposure intent and its rationale, data classification, criticality tier, agency scope, and a flow's metadata-only reason. A provider's own dimensions map onto these in the declarations collector's configuration."
+      },
+      "nodes": [
+        {
+          "entity": {
+            "entity_id": "01a28e7b-c8de-771f-88e1-bdc3d2f452bf",
+            "entity_type": "dimension",
+            "name": "aydlette.exposure_intent",
+            "dimensions": {
+              "tap.meta": "dimension"
+            }
+          },
+          "node": {
+            "name": "aydlette.exposure_intent",
+            "description": "A component's declared exposure intent (REQ-IRV-1): public-edge (the internet is meant to reach it), public-backed (it is reached through a public component and parses what arrives) or internal. Read by aydlette_vdr's declarations collector, or a provider's own dimension mapped onto it.",
+            "values": [
+              "public-edge",
+              "public-backed",
+              "internal"
+            ]
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28e7b-c8de-771f-88e1-bdc443525aa3",
+            "entity_type": "dimension",
+            "name": "aydlette.exposure_rationale",
+            "dimensions": {
+              "tap.meta": "dimension"
+            }
+          },
+          "node": {
+            "name": "aydlette.exposure_rationale",
+            "description": "One sentence: why the component has its exposure intent (REQ-IRV-1). Open: any string."
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28e7b-c8de-771f-88e1-bdc5ca328cdb",
+            "entity_type": "dimension",
+            "name": "aydlette.data",
+            "dimensions": {
+              "tap.meta": "dimension"
+            }
+          },
+          "node": {
+            "name": "aydlette.data",
+            "description": "A component's data classification (REQ-PAI-3), or what a declared flow carries (REQ-PAI-5): one or more of public, internal, pii and cui, comma-separated. Open, because a component can hold more than one class; aydlette_vdr checks each value and drops any other."
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28e7b-c8de-771f-88e1-bdc67676f9e8",
+            "entity_type": "dimension",
+            "name": "aydlette.criticality",
+            "dimensions": {
+              "tap.meta": "dimension"
+            }
+          },
+          "node": {
+            "name": "aydlette.criticality",
+            "description": "A component's criticality tier (REQ-PAI-3): critical, high, moderate or low. Missing reads as critical.",
+            "values": [
+              "critical",
+              "high",
+              "moderate",
+              "low"
+            ]
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28e7b-c8de-771f-88e1-bdc7b66abd6b",
+            "entity_type": "dimension",
+            "name": "aydlette.agency_scope",
+            "dimensions": {
+              "tap.meta": "dimension"
+            }
+          },
+          "node": {
+            "name": "aydlette.agency_scope",
+            "description": "How many agencies a component serves (REQ-PAI-3): none, one or many. Missing reads as many.",
+            "values": [
+              "none",
+              "one",
+              "many"
+            ]
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28e7b-c8de-771f-88e1-bdc8962ffeae",
+            "entity_type": "dimension",
+            "name": "aydlette.metadata_reason",
+            "dimensions": {
+              "tap.meta": "dimension"
+            }
+          },
+          "node": {
+            "name": "aydlette.metadata_reason",
+            "description": "On a computing_core application flow that carries no data class: why it is metadata only (REQ-PAI-5). Open: any string."
+          }
+        }
+      ],
+      "edges": []
+    }
+  ]
+}

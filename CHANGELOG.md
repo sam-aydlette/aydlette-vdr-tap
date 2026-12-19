@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+No migration. Ratings change only on a grid where the new collector is configured and finds declaration dimensions
+or application flows.
+
+- Declarations from TAP dimensions (declarations-8 to -12). The new `declarations` collector reads each component's
+  exposure intent, data classification, criticality and agency scope from the dimensions on its own node, and each
+  declared flow from computing_core's application flows. The plugin ships its own dimensions (`aydlette.*`); the run
+  configuration maps a provider's own dimensions and values onto them. A value that is not the method's is dropped and
+  named. A declaration the dimensions no longer give is deleted on the next run. Who decided is published as not
+  recorded.
+- Known limit: TAP rebuilds a node's dimensions when a collector re-reads it, so a dimension set by hand on a collected
+  node does not last past the next collection (unified-systems-com/tap#2066). Adapters' declarations (the AWS
+  adapter's tags) are unchanged.
+
 ## 0.6.0
 
 No migration, and no rating changes for the same grid: what changes is what the outputs carry.
