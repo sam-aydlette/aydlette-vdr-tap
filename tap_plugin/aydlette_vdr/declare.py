@@ -6,10 +6,11 @@ are dimensions on its own node, whatever plugin wrote the node. The `declaration
 declarations as it always has. A declared flow comes from each computing_core application flow: one per sender and
 receiver, carrying the data classes the flow's own dimensions state.
 
-Which dimension holds which field is the run configuration's: `keys` names the dimension for a field, `values` maps a
-provider's values onto the method's. Unmapped, the plugin's own dimensions are read (`DEFAULT_KEYS`). A value that is not
-one of the method's is dropped and named in the declaration's note, never guessed at, so the field reads as not declared
-(G5 for intent and data, critical and many agencies for tier and scope).
+Which dimensions hold which field, and how their values map onto the method's, is the governed profile's
+`classification` (`method/profile.py`). A value the profile does not map, or that is not the method's, is dropped and named
+in the declaration's note, never guessed at. Data classes from several dimensions add up; a single-valued field that two
+dimensions state differently is not declared and is named. A field left undeclared reads as the worst case (G5 for intent
+and data, critical and many agencies for tier and scope). Each value read through a map is named in the note too.
 
 Who classified the data and who judged criticality are not read from dimensions: they are published as not recorded.
 """
@@ -19,8 +20,10 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
+
+from .method.profile import DATA_FLAGS, DECLARED_FIELDS
 
 SOURCE = "aydlette_vdr.dimensions"
 DECLARATION = "aydlette_vdr__declaration"
@@ -28,29 +31,11 @@ FLOW = "aydlette_vdr__declared_flow"
 DIMS = {"fedramp.rule": "vdr"}
 BATCH_SOURCE = "plugins.aydlette_vdr.collectors.declarations"
 
-EXPOSURE = ("public-edge", "public-backed", "internal")
-DATA = ("public", "internal", "pii", "cui")
-TIERS = ("critical", "high", "moderate", "low")
-SCOPES = ("none", "one", "many")
-
-#: The fields a dimension can declare, and the plugin's own dimension for each.
-DEFAULT_KEYS: dict[str, str] = {
-    "exposure_intent": "aydlette.exposure_intent",
-    "exposure_rationale": "aydlette.exposure_rationale",
-    "data": "aydlette.data",
-    "criticality": "aydlette.criticality",
-    "agency_scope": "aydlette.agency_scope",
-    "metadata_reason": "aydlette.metadata_reason",
-}
-FIELDS = tuple(DEFAULT_KEYS)
 #: The fields whose presence makes a node a declared component. A rationale or a metadata reason alone declares nothing.
 DECLARING = ("exposure_intent", "data", "criticality", "agency_scope")
-_ALLOWED: dict[str, tuple[str, ...]] = {
-    "exposure_intent": EXPOSURE,
-    "data": DATA,
-    "criticality": TIERS,
-    "agency_scope": SCOPES,
-}
+
+#: A profile's classification: field to dimension name to null (read as stated) or the provider's values to the method's.
+Classification = Mapping[str, Mapping[str, Mapping[str, str] | None]]
 
 
 @dataclass(frozen=True)
@@ -75,88 +60,88 @@ class Flow:
 
 
 @dataclass(frozen=True)
-class DimensionMap:
-    """Which dimension holds each field, and the provider's values for a field, each to the method's."""
+class Read:
+    """One field as a node's dimensions state it: whether any of its dimensions is on the node, the method's values read
+    from them, what was read through a map, and what was dropped."""
 
-    keys: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_KEYS))
-    values: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
-
-    @classmethod
-    def from_settings(cls, settings: Mapping[str, Any] | None) -> DimensionMap:
-        """The mapping a run configuration states. A field it does not name is read from the plugin's own dimension."""
-        given = settings or {}
-        keys = {**DEFAULT_KEYS, **dict(given.get("keys") or {})}
-        values = {f: dict(v) for f, v in (given.get("values") or {}).items()}
-        return cls(keys=keys, values=values)
-
-    def read(self, dims: Mapping[str, str], fld: str) -> tuple[str | None, list[str]]:
-        """The field's value on a node, through the mapping, and a note when it was read through it."""
-        key = self.keys[fld]
-        raw = dims.get(key)
-        if raw is None or raw == "":
-            return None, []
-        mapped = self.values.get(fld, {})
-        if fld == "data":
-            items = [i.strip() for i in raw.split(",") if i.strip()]
-            out = [mapped.get(i, mapped.get(i.lower(), i)) for i in items]
-            notes = [f"{key}={i} read as {o}" for i, o in zip(items, out, strict=True) if o != i]
-            return ",".join(out), notes
-        value = mapped.get(raw, mapped.get(raw.lower()))
-        if value is not None and value != raw:
-            return value, [f"{key}={raw} read as {value}"]
-        return raw, []
+    stated: bool
+    values: tuple[str, ...]
+    notes: tuple[str, ...]
+    problems: tuple[str, ...]
 
 
-def _parse(value: str | None, fld: str, key: str) -> tuple[Any, list[str]]:
-    """A field's value checked against the method's vocabulary. An unknown value is dropped and named."""
-    if value is None:
-        return ([] if fld == "data" else None), []
-    if fld == "data":
-        items = [i.strip().lower() for i in value.split(",") if i.strip()]
-        bad = [i for i in items if i not in DATA]
-        good = sorted({i for i in items if i in DATA}, key=DATA.index)
-        return good, [f"{key}: {b} is not one of {', '.join(DATA)}; dropped" for b in bad]
-    allowed = _ALLOWED.get(fld)
-    if allowed is None:
-        return value, []
-    if value.lower() in allowed:
-        return value.lower(), []
-    return None, [f"{key}: {value} is not one of {', '.join(allowed)}; not declared"]
+def dimension_names(classification: Classification, fields: tuple[str, ...] = tuple(DECLARED_FIELDS)) -> list[str]:
+    """Every dimension the classification reads for the fields, in order, once each."""
+    return list(dict.fromkeys(dim for fld in fields for dim in classification.get(fld, {})))
 
 
-def declaration_fields(node: Node, mapping: DimensionMap) -> tuple[dict[str, Any], list[str], list[str]] | None:
-    """The declaration a node's dimensions make, its notes (what was read through the mapping) and its problems (values
-    dropped), or None when no declaring dimension is on it."""
-    read: dict[str, str | None] = {}
+def read_field(dims: Mapping[str, str], fld: str, classification: Classification) -> Read:
+    """A field's values on a node through the classification. Data takes comma-separated values from each dimension."""
+    allowed = DECLARED_FIELDS[fld]
+    stated = False
+    values: list[str] = []
     notes: list[str] = []
-    for fld in FIELDS:
-        value, through = mapping.read(node.dimensions, fld)
-        read[fld] = value
-        notes += through
-    if all(read[f] is None for f in DECLARING):
-        return None
-    out: dict[str, Any] = {}
     problems: list[str] = []
-    for fld in DECLARING:
-        out[fld], dropped = _parse(read[fld], fld, mapping.keys[fld])
-        problems += dropped
-    out["exposure_rationale"] = read["exposure_rationale"]
+    for dim, mapping in classification.get(fld, {}).items():
+        raw = dims.get(dim)
+        if raw is None or not raw.strip():
+            continue
+        stated = True
+        items = [i.strip() for i in raw.split(",") if i.strip()] if fld == "data" else [raw.strip()]
+        for item in items:
+            if allowed is None:
+                values.append(item)
+            elif mapping is None:
+                if item in allowed:
+                    values.append(item)
+                else:
+                    problems.append(f"{dim}={item} is not one of {', '.join(allowed)}; dropped")
+            elif item in mapping:
+                values.append(mapping[item])
+                notes.append(f"{dim}={item} read as {mapping[item]}")
+            else:
+                problems.append(f"{dim}={item} is not in the profile's classification; dropped")
+    return Read(stated, tuple(dict.fromkeys(values)), tuple(notes), tuple(problems))
+
+
+def _one(read: Read, fld: str) -> tuple[str | None, list[str]]:
+    """A single-valued field: its value, or None and a problem when its dimensions disagree."""
+    if len(read.values) > 1:
+        return None, [f"{fld}: the dimensions state {' and '.join(read.values)}; not declared"]
+    return (read.values[0] if read.values else None), []
+
+
+def declaration_fields(
+    node: Node, classification: Classification
+) -> tuple[dict[str, Any], list[str], list[str]] | None:
+    """The declaration a node's dimensions make, its notes (what was read through a map) and its problems (values
+    dropped, fields in disagreement), or None when no declaring dimension is on it."""
+    reads = {fld: read_field(node.dimensions, fld, classification) for fld in DECLARED_FIELDS}
+    if not any(reads[f].stated for f in DECLARING):
+        return None
+    notes = [n for r in reads.values() for n in r.notes]
+    problems = [p for r in reads.values() for p in r.problems]
+    out: dict[str, Any] = {"data": sorted(reads["data"].values, key=DATA_FLAGS.index)}
+    for fld in ("exposure_intent", "criticality", "agency_scope", "exposure_rationale"):
+        out[fld], disagree = _one(reads[fld], fld)
+        problems += disagree
     return out, notes, problems
 
 
 def build_document(
     nodes: list[Node],
     flows: list[Flow],
-    mapping: DimensionMap | None = None,
+    classification: Classification,
+    profile: str,
     earlier_declarations: Mapping[str, str] | None = None,
     earlier_flows: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, int]]:
-    """The GRIFT batch and the run's counts.
+    """The GRIFT batch and the run's counts. `profile` names the profile and version the classification came from; each
+    declaration's note records it.
 
     `earlier_declarations` and `earlier_flows` map the keys of the declarations and declared flows an earlier run wrote
     to their entity ids: one this run does not write again is deleted, so a dimension someone removed stops declaring.
     """
-    mapping = mapping or DimensionMap()
     out_nodes: list[dict[str, Any]] = []
     out_edges: list[dict[str, Any]] = []
     counts: Counter[str] = Counter()
@@ -168,7 +153,7 @@ def build_document(
         })  # fmt: skip
 
     for node in sorted(nodes, key=lambda n: n.entity_id):
-        made = declaration_fields(node, mapping)
+        made = declaration_fields(node, classification)
         if made is None:
             continue
         fields, notes, problems = made
@@ -178,16 +163,17 @@ def build_document(
             "entity": {"ref": f"d{len(out_nodes)}", "entity_type": DECLARATION, "dimensions": dict(DIMS),
                        "name": f"Declaration {label}"[:255]},
             "node": {**key, **fields, "classified_by": None, "criticality_judged_by": None,
-                     "note": "; ".join([f"From TAP dimensions on {node.entity_type} {label}."] + problems + notes)},
+                     "note": "; ".join([f"From TAP dimensions on {node.entity_type} {label}, read with profile {profile}."]
+                                     + problems + notes)},
         })  # fmt: skip
         edge({"entity_type": DECLARATION, "key": key}, node.entity_id, "DECLARES_COMPONENT__aydlette_vdr")
         counts["declarations"] += 1
         counts["declarations_with_problems"] += bool(problems)
 
     for flow in sorted(flows, key=lambda f: f.entity_id):
-        raw, _ = mapping.read(flow.dimensions, "data")
-        carries, problems = _parse(raw, "data", mapping.keys["data"])
-        reason, _ = mapping.read(flow.dimensions, "metadata_reason")
+        data = read_field(flow.dimensions, "data", classification)
+        carries = sorted(data.values, key=DATA_FLAGS.index)
+        reason, _ = _one(read_field(flow.dimensions, "metadata_reason", classification), "metadata_reason")
         if not flow.senders or not flow.receivers:
             counts["flows_without_ends"] += 1
             continue
@@ -203,7 +189,7 @@ def build_document(
                 edge(fk, snd, "FLOW_SOURCE__aydlette_vdr")
                 edge(fk, rcv, "FLOW_TARGET__aydlette_vdr")
                 counts["declared_flows"] += 1
-        counts["flows_with_problems"] += bool(problems)
+        counts["flows_with_problems"] += bool(data.problems)
 
     declared = {n["node"]["declaration_key"] for n in out_nodes if n["entity"]["entity_type"] == DECLARATION}
     flowed = {n["node"]["flow_key"] for n in out_nodes if n["entity"]["entity_type"] == FLOW}

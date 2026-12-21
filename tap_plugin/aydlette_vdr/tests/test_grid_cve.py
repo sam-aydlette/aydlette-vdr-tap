@@ -202,7 +202,7 @@ def test_the_bridge_backs_only_reconciled_unreachability(grid):
     rows, block = evaluate_rows(
         {"profile_id": "aydlette-starter", "now": g.NOW.isoformat()}, deadlines=False, states_sink=states
     )
-    doc, counts = build_evaluations(rows, states, block["profile"], g.NOW, open_exposure_rows())
+    doc, counts, _ = build_evaluations(rows, states, block["profile"], g.NOW, open_exposure_rows())
     doc["metadata"] = build_header(doc)  # as the collector does before it submits
     result = grift_import(doc)
     assert result.success, result.errors
@@ -210,14 +210,12 @@ def test_the_bridge_backs_only_reconciled_unreachability(grid):
     # evaluation; each of the other six has one exposure.
     linked = [k for k in g.FINDINGS if g.FINDINGS[k][1]]
     assert set(exposure_of) == {grid[k] for k in linked} and len(linked) == 6
-    assert (counts["evaluations"], counts["no_exposure"], counts["backed_unreachable"]) == (6, 1, 2)
+    assert (counts["evaluations"], counts["no_exposure"], counts["unreachable_records"]) == (6, 1, 2)
     backed = backed_factors(list(exposure_of.values()), scheme="aydlette")
     by_key = {k: backed[exposure_of[grid[k]]] for k in linked}
     assert {k for k in linked if by_key[k]["internet_reachable"] is False} == {"F2", "F4"}
     # LEV is handed over for every finding; PAIN for those reachable or with backed unreachability (F2, F4).
-    written = {n["node"]["finding_source_key"]: n["node"] for n in doc["batches"][0]["nodes"]
-               if n["entity"]["entity_type"] == "fedramp_20x_vdr__vdr_evaluation"}  # fmt: skip
-    irv = {k: written[k]["internet_reachable"] for k in linked}
+    irv = {k: any(r["irv"] for r in rows if r["finding_id"] == grid[k]) for k in linked}
     assert all(by_key[k]["likely_exploitable"] is not None for k in linked)
     assert {k for k in linked if by_key[k]["pain"] is not None} == {k for k in linked if irv[k] or k in ("F2", "F4")}
 
@@ -229,6 +227,7 @@ def test_a_backing_that_stops_holding_is_withdrawn_on_the_next_run(grid):
     from tap_grid.grift import grift_import
     from tap_grid.grift.upgrade import build_header
 
+    from tap_plugin.aydlette_vdr.collectors.vdr_evaluations.collector import earlier_records
     from tap_plugin.aydlette_vdr.method.reconcile import ComponentState
     from tap_plugin.aydlette_vdr.searches.pain import evaluate_rows
     from tap_plugin.aydlette_vdr.vdr_bridge import build_evaluations
@@ -245,13 +244,15 @@ def test_a_backing_that_stops_holding_is_withdrawn_on_the_next_run(grid):
         )
         if db_fails_g7:  # the answer stays "declared internal, not reachable"; only its support is gone
             states[grid["db"]].g7 = ["observer stale"]
-        doc, _ = build_evaluations(rows, states, block["profile"], g.NOW, open_exposure_rows())
+        doc, _, _ = build_evaluations(rows, states, block["profile"], g.NOW, open_exposure_rows(),
+                                      earlier_records=earlier_records("aydlette-starter"))  # fmt: skip
         doc["metadata"] = build_header(doc)
         result = grift_import(doc)
         assert result.success, result.errors
         return backed_factors([f2, f4], scheme="aydlette")
 
-    # Nothing to withdraw yet: every delete matches no edge and the import still succeeds.
+    # Nothing to withdraw yet: every delete matches nothing and the import still succeeds. Once the support is gone the
+    # record is deleted, so the resolution reads "not analyzed" (None, the worst case) until it is backed again.
     first = run(db_fails_g7=False)
     assert first[f2]["internet_reachable"] is False and first[f4]["internet_reachable"] is False
     second = run(db_fails_g7=True)  # F2 and F4 are both on db

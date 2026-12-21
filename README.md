@@ -17,7 +17,7 @@ profile and writes nothing back.
 | `aydlette_vdr__disposition` | False positive, fully or partially mitigated (names a control, counts once an observer or re-test confirms it), narrowing, deflection (tested), LEV override, vendor dependency, risk accepted, operational requirement; reason, decided_by, decided_on (all three needed before it is in force), review_by | the findings it covers (`DISPOSES_FINDING`) |
 | `aydlette_vdr__vex_statement` | A supplier's VEX statement, as an adapter reads it: the vulnerability, the product versions it covers, and its status; a false positive citing it holds only while it says `not_affected` for the deployed version | — (a disposition cites it by `vex_source` and `vex_statement_key`) |
 | `aydlette_vdr__check_record` | A governed record for a configuration check: its precondition (network, credential or account) and, for a check with no vector, a CVSS vector; decided by a named person and reviewed by a date | the check's vulnerability record, by `vuln_id` |
-| `aydlette_vdr__profile` | The governed choices: θ and its rationale, the combining table, the scale mapping, the severity fallback, the SSVC overlay | — |
+| `aydlette_vdr__profile` | The governed choices: θ and its rationale, the combining table, the scale mapping, the severity fallback, the SSVC overlay, and which dimensions declare each field | — |
 
 Findings, vulnerability records (CVSS, KEV, EPSS, SSVC) and `CARRIES_COMPLIANCE_FINDING` come from `compliance_core`.
 Timeframes and the maximum overdue period come from `fedramp_20x_vdr`'s seeded rule rows, never from this code
@@ -27,7 +27,7 @@ To run it on AWS, start from aydlette-vdr-aws-tap's example boot record (its REA
 
 The core never asks how an observation was made. An adapter turns a platform's facts into these nodes; for AWS that is
 [aydlette-vdr-aws-tap](https://github.com/sam-aydlette/aydlette-vdr-aws-tap), which reads aws_core's nodes. Declarations
-can also come from the dimensions on a component's own node ("Declarations from dimensions").
+can also come from the dimensions on a component's own node ("Declarations from dimensions", with its onboarding steps).
 
 ## Who owns what
 
@@ -62,20 +62,76 @@ The plugin ships these dimensions:
 | `aydlette.agency_scope` | `none`, `one`, `many` |
 | `aydlette.metadata_reason` | on an application flow that carries no data class: why it is metadata only |
 
-A provider that already classifies its nodes under its own dimensions maps them in the collector's run configuration,
-so nothing is relabeled:
+The collector's run configuration names one governed profile (`profile_id`, required), and that profile's
+`classification` says which dimensions to read. Labels belong to the grid, not to one offering, so the profile the
+declarations collector names sets the classification for the whole grid. A node with no declaring dimension is not
+declared, and its findings are rated by what the observers saw. A declaration the dimensions no longer give is deleted
+on the next run. A grid holds one configuration of this collector; with more it refuses to run.
+
+### Onboarding: your classification
+
+Pick the path that matches how your grid is labeled today. Nothing on the grid is relabeled in any of them.
+
+1. **No labels yet.** Use `aydlette-starter`. Label your components with the plugin's own `aydlette.*` dimensions
+   above, values exactly as the table lists them.
+2. **Labeled with TAP's dataclass vocabulary** (`dataclass.customer`, `dataclass.infra`). Use
+   `aydlette-tap-dataclass`. It reads data classification from those two dimensions:
+
+   | Dimension | Value | Read as |
+   |---|---|---|
+   | `dataclass.customer` | `data`, `creds`, `logs` | `cui` |
+   | `dataclass.customer` | `sanitized` | `internal` |
+   | `dataclass.infra` | `code`, `secrets`, `logs`, `admin` | `internal` |
+
+   Nothing maps to `pii`. Exposure intent, criticality and agency scope are still read from the `aydlette.*` dimensions.
+3. **Your own vocabulary.** Copy a shipped profile under your own `profile_id` and edit its `classification`.
+
+Name the profile in both collectors' run configurations, for example as two entries in a boot record's
+`configurations` (each also takes its own `entity_id`):
 
 ```json
-{"keys": {"data": "dataclass.customer"}, "values": {"data": {"data": "pii", "logs": "internal"}}}
+{"collector": "aydlette_vdr:declarations", "name": "Declarations",
+ "settings": {"profile_id": "aydlette-tap-dataclass"}},
+{"collector": "aydlette_vdr:vdr_evaluations", "name": "Evaluations",
+ "settings": {"profile_id": "aydlette-tap-dataclass"}}
 ```
 
-`keys` names the dimension for a field (`exposure_intent`, `exposure_rationale`, `data`, `criticality`, `agency_scope`,
-`metadata_reason`); a field it leaves out is read from the plugin's own dimension. `values` maps the provider's values
-onto the method's; a value not in the map is read as it stands. A value that is still not the method's is dropped and
-named in the declaration's note, never guessed at: the field reads as not declared (G5 for intent and data, critical and
-many agencies for tier and scope). A node with no declaring dimension is not declared, and its findings are rated by
-what the observers saw. A declaration the dimensions no longer give is deleted on the next run. A grid holds one
-configuration of this collector; with more it refuses to run.
+**Writing a classification.** In the profile's `document`, `classification` maps a declaration field (`exposure_intent`,
+`exposure_rationale`, `data`, `criticality`, `agency_scope`, `metadata_reason`) to the dimensions that hold it. Each
+dimension takes `null`, when its values are already the method's, or a map from your values to the method's:
+
+```json
+"classification": {
+  "data": {
+    "dataclass.customer": {"data": "cui", "creds": "cui", "logs": "cui", "sanitized": "internal"},
+    "dataclass.infra": {"code": "internal", "secrets": "internal", "logs": "internal", "admin": "internal"}
+  },
+  "criticality": {"tier": {"tier-0": "critical", "tier-1": "high", "tier-2": "moderate", "tier-3": "low"}}
+}
+```
+
+The rules, so you can predict every result:
+
+* A field you leave out reads the plugin's own dimension (`aydlette.<field>`) as stated. A field you name reads only
+  the dimensions you list; add `"aydlette.data": null` to keep reading the plugin's own as well.
+* Map targets must be the method's values (`public-edge`, `public-backed`, `internal`; `public`, `internal`, `pii`,
+  `cui`; `critical`, `high`, `moderate`, `low`; `none`, `one`, `many`). A profile that maps onto anything else is
+  refused, and the runs fail until it is fixed. `exposure_rationale` and `metadata_reason` are free text and take only
+  `null`.
+* Nothing passes through. A value your map does not list, or a value that is not the method's on a `null` dimension, is
+  dropped and named in the declaration's note. The field then reads as not declared: G5 for intent and data, critical
+  and many agencies for tier and scope. Values match exactly, case included.
+* Data classes add up across dimensions and comma-separated values. A single-valued field that two dimensions state
+  differently is not declared, and the note names both values.
+* Every declaration's note names the profile and version it was read with, and each value read through a map
+  (`dataclass.customer=logs read as cui`). A profile's classification is listed in its published deviations
+  (`classification.data`).
+
+**Checking a classification.** Run the declarations collector and read its summary: it names each dimension the profile
+lists that is not on the grid, and counts declarations with dropped values. Each declaration's note shows what was read
+and what was dropped. An evaluation that runs with a profile whose classification differs from the declarations
+collector's warns (`CLASSIFICATION_DRIFT`) and names the fields; several offerings on one grid keep the same
+classification section in each of their profiles.
 
 Two limits. Dimensions do not say who decided, so who classified the data and who judged criticality are published as
 not recorded. And TAP today rebuilds a node's dimensions when a collector re-reads it, so a dimension set by hand on a
@@ -229,33 +285,41 @@ along with where the timeframes came from (REQ-RUL-2).
 
 ## fedramp_20x_vdr evaluations
 
-One collector, `aydlette_vdr:vdr_evaluations`, puts this method on the same grid as VDR-max and other methods.
-fedramp_20x_vdr evaluates exposures: one finding on one component in one container under one owner, kept by its own
-`vdr_exposures` collector for every open finding that names a vulnerability. Run this collector after the observers and
-after `fedramp_20x_vdr:vdr_exposures`. Its run configuration names the governed profile (`profile_id`, required). The
-operator sets it, for example in a boot record's `configurations`, and a run naming no profile on the grid fails. It writes one `fedramp_20x_vdr__vdr_evaluation` of scheme `aydlette` per open
-exposure of a finding the method rated:
+One collector, `aydlette_vdr:vdr_evaluations`, puts this method on the same grid as FedRAMP's report and other methods
+(fedramp_20x_vdr 0.6.0 and later). fedramp_20x_vdr evaluates exposures: one finding on one component in one container
+under one owner, kept by its own `vdr_exposures` collector for every open finding that names a vulnerability. Run this
+collector after the observers and after `fedramp_20x_vdr:vdr_exposures`. Its run configuration names the governed
+profile (`profile_id`, required). The operator sets it, for example in a boot record's `configurations`, and a run
+naming no profile on the grid fails.
 
-* `internet_reachable`, `likely_exploitable` and `pain` are this method's IRV, LEV and PAIN. Several CVEs on one finding
-  combine to the worst, and every exposure of one finding carries the finding's answer. The bases of all three are in
-  `rationale`, with the governed profile and its digest.
-* `evaluator` is `aydlette_vdr`, the evaluator the plugin registers for the scheme.
+fedramp_20x_vdr splits a method's answer in two. An evaluation carries the method's PAIN. Whether an exposure is
+internet-reachable and likely exploitable are analysis records, conclusions any analyzer writes and that every reader
+resolves the same way; no record reads as reachable and likely exploitable. Per open exposure of a rated finding, this
+collector writes:
 
-A rated finding with no open exposure gets no evaluation, and the run's summary counts them. A finding that names no
-vulnerability (a configuration check, a Security Hub control) has no exposure, so it is rated by the Searches and is not
-handed over.
+* **An evaluation of scheme `aydlette`**: PAIN, with the bases of IRV, LEV and PAIN, the governed profile and its digest
+  in `rationale`, and the run configuration that produced it. Several CVEs on one finding combine to the worst, and
+  every exposure of one finding carries the finding's answer.
+* **A `likely_exploitability` record** of analyzer `aydlette_vdr`, always. It supersedes fedramp_20x_vdr's KEV/EPSS
+  fallback for that exposure.
+* **A `network_reachability` record only where reachability rests on evidence.** Not reachable only when the component
+  is declared internal, Figure 6 finds it consistent, a fresh observation found no path, and G4, G5 and G7 pass.
+  Reachable only where an observer saw a path. A fail-safe IRV, a declared exposure no observer confirmed, and a
+  narrowing or deflection write no record: no record already reads as reachable, and a "reachable" from this method
+  would outvote another analyzer's evidence that it is not.
 
-Other methods, and FedRAMP's report, read a factor as the worst case unless its method backs it. A backed value is
-presented as the provider's determination. This collector backs LEV for every evaluation, and PAIN when it is a level
-computed on backed reachability, by citing one basis node per finding (`compliance_evidence`, key
-`basis:<source>:<key>`) that holds the bases, the profile and its digest. It backs `internet_reachable = false` when
-the component is declared internal, Figure 6 finds it consistent, a fresh
-observation found no path, and G4, G5 and G7 pass. The evaluation cites its input for that factor (`CITES_INPUT`): an
-evidence node (`compliance_evidence`, source `aydlette_vdr`, key `reconcile:<component>`) that lists the observations.
-When reconciliation stops supporting it, the next run deletes that citation and the factor reads as the worst case again.
-Narrowing and deflection lower this method's IRV but are not handed over, and neither is a PAIN computed on them. The scheme is registered with
-`accepts_evidence=False`, so a person's evidence backs nothing on these evaluations.
-Any method that reads fedramp_20x_vdr evaluations can read these by `evaluation_scheme: aydlette`.
+Every record carries its own proof. Its `analysis` holds the bases, the profile and its digest and the run
+configuration, and it cites the finding's basis node (`compliance_evidence`, key `basis:<source>:<key>`) and, for
+reachability, the component's reconciliation evidence (`reconcile:<component>`), which lists the observations. PAIN is
+backed by a `CITES_INPUT` citation of the basis node when it is a level computed on reachability that rests on
+evidence. The run's own record (its `BATCH_SUBMITTED` message) counts what it wrote and lists every exposure it left
+without a reachability record, with the reason, so "not analyzed on evidence" reads apart from "not looked at".
+
+Records are keyed by profile, so an offering with its own profile states its own; where two disagree the resolution
+takes the worse. What stops holding is withdrawn on the next run: a record not stated again is deleted, and an
+evaluation whose PAIN is no longer backed deletes its citation. A rated finding with no open exposure gets nothing on
+fedramp_20x_vdr's side, and the run's summary counts them. A finding that names no vulnerability (a configuration
+check, a Security Hub control) has no exposure, so it is rated by the Searches and is not handed over.
 
 **Read deadlines from `aydlette-pain`, not from `vdr-deadlines`.** fedramp_20x_vdr's `vdr-deadlines` Search computes a
 bound on purpose: every open evaluation gets the worst-case remediation row (the class, N5, likely exploitable and
@@ -265,16 +329,20 @@ clock (start, due date, state) is in each `aydlette-pain` row and counted in `ay
 
 ## Profiles
 
-One profile is seeded. Copy it under your own `profile_id`, govern it, and name it in the evaluations collector's run
-configuration and the Searches' `profile_id`.
+Two profiles are seeded. Copy one under your own `profile_id`, govern it, and name it in the declarations and evaluations
+collectors' run configurations and the Searches' `profile_id`.
 
 * `aydlette-starter`: the method's global defaults (the combining table that moves the severity band down one step
   for each criticality tier below critical, the scale table by agency count, the severity fallback to a band, no SSVC
   overlay) and θ = 0.10, the recommended value. It is the sample profile and is usable as shipped. A provider that
   governs different values copies it under its own `profile_id` and publishes its own rationale (REQ-LEV-2).
+  Declarations are read from the plugin's own `aydlette.*` dimensions.
+* `aydlette-tap-dataclass`: the same settings, with a classification for TAP's dataclass vocabulary
+  ("Onboarding: your classification").
 
 A profile is refused (the Search fails) when θ or its rationale is missing, when it enables half of the SSVC overlay
-(T68), or when its scale mapping does not cover every level the rules publish (T19).
+(T68), when its scale mapping does not cover every level the rules publish (T19), or when its classification maps onto
+anything but the method's values.
 
 ## Layout
 

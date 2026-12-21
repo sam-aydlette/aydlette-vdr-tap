@@ -161,7 +161,7 @@ def test_the_bridge_writes_one_evaluation_per_scanner_finding_at_its_worst(grid)
     evaluated, block = evaluate_rows(
         {"profile_id": "aydlette-starter", "now": s.NOW.isoformat()}, deadlines=False, states_sink=states
     )
-    doc, counts = build_evaluations(evaluated, states, block["profile"], s.NOW, open_exposure_rows())
+    doc, counts, _ = build_evaluations(evaluated, states, block["profile"], s.NOW, open_exposure_rows())
     doc["metadata"] = build_header(doc)  # as the collector does before it submits
     result = grift_import(doc)
     assert result.success, result.errors
@@ -175,8 +175,6 @@ def test_the_bridge_writes_one_evaluation_per_scanner_finding_at_its_worst(grid)
         for n in doc["batches"][0]["nodes"]
         if n["entity"]["entity_type"] == EVALUATION and n["node"]["finding_source_key"] == T_KERNEL_DB_BHI[1]
     ]
-    # One of its CVEs is not likely exploitable and the other is: the finding takes the worse answer.
-    assert (written["internet_reachable"], written["likely_exploitable"]) == (False, True)
     assert g.BHI in written["rationale"] and g.C0303 in written["rationale"]
     # Only the two findings on db01, whose perimeter reconciliation backs, are handed over as not reachable.
     flood = f"{Q_RESET_FLOOD_DB[0]}|{Q_RESET_FLOOD_DB[1]}"
@@ -184,5 +182,7 @@ def test_the_bridge_writes_one_evaluation_per_scanner_finding_at_its_worst(grid)
     assert len(findings) == 8 and f"{T_CERT_WEB[0]}|{T_CERT_WEB[1]}" not in findings
     backed = backed_factors(list(findings.values()), scheme="aydlette")
     assert {k for k, v in findings.items() if backed[v]["internet_reachable"] is False} == {kernel, flood}
-    assert counts["backed_unreachable"] == 2
+    assert counts["unreachable_records"] == 2
+    # One of the kernel finding's CVEs is not likely exploitable and the other is: the finding takes the worse answer.
+    assert backed[findings[kernel]]["likely_exploitable"] is True
     assert all(backed[v]["likely_exploitable"] is not None for v in findings.values())  # handed over with its basis

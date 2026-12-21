@@ -1,5 +1,6 @@
 """The declarations collector on a grid: dimensions on nodes become declarations, application flows become declared
-flows, a provider's own dimension counts through the mapping, and what is no longer given is deleted.
+flows, a provider's own dimensions count through the profile's classification, what is no longer given is deleted, and an
+evaluation with a profile that classifies differently is warned.
 
 The builder is tested on pure data in `test_declare.py`. These run the collector through core's run path
 (`run_collection`), so they check the reads (dimensions by name, application flows and their ends) and the write.
@@ -20,12 +21,17 @@ from tap_cares.models import Collector
 from tap_cares.registry import collector_registry, reconcile_collector_nodes, register_collector
 from tap_cares.services import run_collection
 from tap_grid.grift import grift_import
-from tap_plugin.aydlette_vdr.collectors.declarations.collector import DeclarationsCollector
+from tap_plugin.aydlette_vdr.collectors.declarations.collector import (
+    REGISTRY_KEY,
+    DeclarationsCollector,
+    classification_drift,
+)
 from tap_plugin.aydlette_vdr.declare import SOURCE
+from tap_plugin.aydlette_vdr.searches.pain import load_profile
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
 
-KEY = "tap_plugin.aydlette_vdr.tests:declarations-run"
+KEY = REGISTRY_KEY  # the real key: an evaluation finds the grid's classification by it
 PKG = Path(__file__).resolve().parents[1]
 
 
@@ -36,9 +42,11 @@ def isolate_collector_registry() -> Iterator[None]:
 
 
 def seed_dimensions(*extra: str) -> None:
-    """This plugin's declaration dimensions, and any provider dimension a test names (open, any value)."""
-    result = grift_import(json.loads((PKG / "grift" / "dimension.grift.json").read_text(encoding="utf-8")))
-    assert result.success, result.errors
+    """This plugin's declaration dimensions and shipped profiles, and any provider dimension a test names (open, any
+    value)."""
+    for bundle in ("dimension.grift.json", "profiles.grift.json"):
+        result = grift_import(json.loads((PKG / "grift" / bundle).read_text(encoding="utf-8")))
+        assert result.success, (bundle, result.errors)
     if not extra:
         return
     nodes = [
@@ -77,16 +85,16 @@ def host(name: str, dimensions: dict[str, str] | None = None) -> str:
                 {"tap.computing.host_type": "assert", **(dimensions or {})})  # fmt: skip
 
 
-def run(settings: dict[str, Any] | None = None) -> Any:
+def run(profile_id: str = "aydlette-starter") -> Any:
     from tap_auth.actors import BOOTLOADER, acting_as, get_builtin_actor
     from tap_cares.services.run_configuration import create_run_configuration
 
     if not Collector.objects.filter(collector_registry=KEY).exists():
-        register_collector(key="declarations-run", cls=DeclarationsCollector, scope="tap_plugin.aydlette_vdr.tests",
+        register_collector(key="declarations", cls=DeclarationsCollector, scope="aydlette_vdr",
                            name="Declarations run fixture", description="fixture")  # fmt: skip
         reconcile_collector_nodes()
         with acting_as(get_builtin_actor(BOOTLOADER)):
-            create_run_configuration(component=KEY, name="declarations", settings=settings or {})
+            create_run_configuration(component=KEY, name="declarations", settings={"profile_id": profile_id})
     job = run_collection(Collector.objects.get(collector_registry=KEY))
     job.refresh_from_db()
     assert (job.status, job.conclusion) == ("complete", "complete"), job.report
@@ -148,15 +156,35 @@ def test_dimensions_and_application_flows_become_declarations_and_declared_flows
 
 
 @pytest.mark.spec("req-aydlette-vdr-declarations-9")
-def test_a_providers_own_dimension_counts_through_the_mapping():
-    seed_dimensions("dataclass.customer")
-    alb = host("alb", {"dataclass.customer": "data", "aydlette.exposure_intent": "public-edge"})
+@pytest.mark.spec("req-aydlette-vdr-declarations-10")
+def test_the_shipped_dataclass_profile_reads_tap_dataclass_dimensions():
+    seed_dimensions("dataclass.customer", "dataclass.infra")
+    gunicorn = host("gunicorn", {"aydlette.exposure_intent": "public-backed"})
+    customer = host("customer computer")
+    postgres = host("postgres")
+    tap_web = host("tap-web")
+    logs = host("log sink", {"dataclass.customer": "logs", "dataclass.infra": "logs"})
+    odd = host("odd", {"dataclass.customer": "backups"})
+    customer_data = node("computing_core__application_flow", {"name": "customer data"}, {"dataclass.customer": "data"})
+    database = node("computing_core__application_flow", {"name": "database"}, {"dataclass.customer": "sanitized"})
+    edge(customer, customer_data, "APPLICATION_FLOW_SOURCE__computing_core")
+    edge(customer_data, gunicorn, "APPLICATION_FLOW_DESTINATION__computing_core")
+    edge(tap_web, database, "APPLICATION_FLOW_SOURCE__computing_core")
+    edge(database, postgres, "APPLICATION_FLOW_DESTINATION__computing_core")
 
-    run({"keys": {"data": "dataclass.customer"}, "values": {"data": {"data": "pii"}}})
+    run("aydlette-tap-dataclass")
 
-    d = declared()[alb]
-    assert (d.exposure_intent, d.data) == ("public-edge", ["pii"])
-    assert "dataclass.customer=data read as pii" in d.note
+    got = declared()
+    assert set(got) == {gunicorn, logs, odd}
+    assert got[logs].data == ["internal", "cui"]  # customer logs are CUI, infra logs internal: they add up
+    assert "dataclass.customer=logs read as cui" in got[logs].note
+    assert "read with profile aydlette-tap-dataclass 0.1.0" in got[logs].note
+    assert got[odd].data == []  # not passed through: fails G5
+    assert "dataclass.customer=backups is not in the profile's classification; dropped" in got[odd].note
+    assert got[gunicorn].exposure_intent == "public-backed"  # exposure stays on the plugin's own dimension
+    flows = declared_flows()
+    assert flows[f"{customer_data}:{customer}>{gunicorn}"].carries == ["cui"]
+    assert flows[f"{database}:{tap_web}>{postgres}"].carries == ["internal"]
 
 
 @pytest.mark.spec("req-aydlette-vdr-declarations-12")
@@ -178,7 +206,38 @@ def test_a_dimension_someone_removes_stops_declaring_on_the_next_run():
     assert declared() == {}
 
 
-def test_a_mapped_dimension_missing_from_the_grid_is_named_in_the_summary():
+def test_a_dimension_the_profile_names_missing_from_the_grid_is_named_in_the_summary():
     seed_dimensions()
-    job = run({"keys": {"data": "no.such.dimension"}})
-    assert "data: no dimension named no.such.dimension on the grid" in job.report["summary"]
+    job = run("aydlette-tap-dataclass")
+    assert "no dimension named dataclass.customer on the grid" in job.report["summary"]
+
+
+@pytest.mark.spec("req-aydlette-vdr-declarations-14")
+def test_an_evaluation_with_a_profile_that_classifies_differently_is_warned():
+    seed_dimensions("dataclass.customer", "dataclass.infra")
+    run("aydlette-tap-dataclass")
+    starter, _ = load_profile("aydlette-starter", db_alias="default")
+    drift = classification_drift("aydlette-starter", starter)
+    assert drift is not None and "classifies data differently from 'aydlette-tap-dataclass'" in drift
+    same, _ = load_profile("aydlette-tap-dataclass", db_alias="default")
+    assert classification_drift("aydlette-tap-dataclass", same) is None
+
+    # The evaluations collector's run report carries the warning.
+    import tap_plugin.fedramp_20x_vdr as vdr_pkg
+    from tap_auth.actors import BOOTLOADER, acting_as, get_builtin_actor
+    from tap_cares.services.run_configuration import create_run_configuration
+    from tap_plugin.aydlette_vdr.collectors.vdr_evaluations.collector import VdrEvaluationsCollector
+
+    for bundle in ("dimension.grift.json", "timeframes.grift.json"):
+        path = Path(vdr_pkg.__file__).parent / "grift" / bundle
+        assert grift_import(json.loads(path.read_text(encoding="utf-8"))).success, bundle
+    register_collector(key="vdr-evaluations-run", cls=VdrEvaluationsCollector, scope="tap_plugin.aydlette_vdr.tests",
+                       name="VDR evaluations run fixture", description="fixture")  # fmt: skip
+    reconcile_collector_nodes()
+    evaluations = "tap_plugin.aydlette_vdr.tests:vdr-evaluations-run"
+    with acting_as(get_builtin_actor(BOOTLOADER)):
+        create_run_configuration(component=evaluations, name="evaluations", settings={"profile_id": "aydlette-starter"})
+    job = run_collection(Collector.objects.get(collector_registry=evaluations))
+    job.refresh_from_db()
+    assert job.status == "complete", job.report
+    assert "CLASSIFICATION_DRIFT" in json.dumps(job.report), job.report

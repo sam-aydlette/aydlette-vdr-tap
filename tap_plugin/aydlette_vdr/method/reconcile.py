@@ -46,7 +46,7 @@ still counts.
 What reconciliation backs, for the environmental vector (method/evaluate.py, `environmental`):
 
 * the perimeter (`perimeter_backed`): declared internal, Figure 6 consistent, a fresh observation found no path from the
-  internet, and G4, G5 and G7 pass. The same evidence backs `internet_reachable = false` in the bridge.
+  internet, and G4, G5 and G7 pass. The same evidence is what the bridge hands over as not reachable.
 * authenticated ingress (`ingress_authenticated`): every fresh unauth-ingress observation found no unauthenticated
   path, Figure 6 consistent, no undeclared flow observed into the component, and G4, G5 and G7 pass.
 """

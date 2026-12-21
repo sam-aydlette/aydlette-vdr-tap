@@ -14,8 +14,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/compliance-core-tap",
-          "rev": "v0.9.2",
-          "commit": "0f983b32ed35a9ac92922d766816320774e17551"
+          "rev": "v0.9.9",
+          "commit": "5c576f80f4ecfcdc981f0e856b2bb57c7f6aa0fb"
         }
       },
       {
@@ -24,8 +24,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/computing-core-tap",
-          "rev": "v0.13.0",
-          "commit": "273aeb91d879758692980d1fb8e8f7ccd1e69ff8"
+          "rev": "v0.16.3",
+          "commit": "79425a88065233ee59d305855a640897ee86bac1"
         }
       },
       {
@@ -34,8 +34,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/fedramp-20x-vdr-tap",
-          "rev": "v0.5.1",
-          "commit": "ee58073eda26c54d1b44384672b0ff1bbdc32db5"
+          "rev": "v0.6.0",
+          "commit": "1827e1dd5798ef7098c893df06509f9ea012c5b0"
         }
       },
       {

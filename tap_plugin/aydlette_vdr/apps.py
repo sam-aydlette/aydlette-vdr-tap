@@ -52,12 +52,10 @@ class AydletteVdrConfig(TapPluginConfig):
                 "map the register's field names and check ids to the grid's. No credentials. Run before vdr_evaluations."
             ),
         )
-        # One method writes one scheme. Only this collector's cited inputs back a factor: a person's evidence does not
-        # count on this method's evaluations, and the method rests on no documented default.
+        # One method writes one scheme, and backs its PAIN with its own cited inputs; it rests on no documented default.
         register_method(
             scheme="aydlette",
             evaluator="aydlette_vdr",
             collector=("aydlette_vdr", "vdr_evaluations"),
-            accepts_evidence=False,
             documented_defaults=(),
         )
