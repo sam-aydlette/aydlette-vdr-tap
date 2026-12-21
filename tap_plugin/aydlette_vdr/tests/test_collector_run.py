@@ -102,6 +102,27 @@ def test_a_run_records_the_profile_rules_feeds_and_counts_it_evaluated_with(tmp_
     assert "gaps" in rec["feeds"] and rec["findings"] >= 1 and rec["rated_rows"] >= rec["findings"], rec
 
 
+@pytest.mark.spec("req-aydlette-vdr-bridge-2")
+@pytest.mark.spec("req-aydlette-vdr-bridge-9")
+def test_the_run_records_every_exposure_it_left_without_a_reachability_record(tmp_path: Path):
+    pytest.importorskip(
+        "tap_plugin.vuln_mosaic.collectors.refresh.gridwrite", reason="needs vuln_mosaic installed beside aydlette_vdr"
+    )
+    from tap_plugin.aydlette_vdr.tests import cve_grid as g
+
+    g.build_grid()
+    g.enrich(tmp_path / "vuln-mosaic-home")
+    g.mint_exposures()
+    job = run()
+    (proof,) = [d["message_data"] for d in _diagnostics(job.report) if "without_reachability_record" in
+                (d.get("message_data") or {})]  # fmt: skip
+    listed = proof["without_reachability_record"]
+    assert len(listed) == proof["unanalyzed_reachability"]
+    assert listed and all(x["exposure_id"] and x["reason"] for x in listed), listed
+    assert proof["evaluations"] == len(listed) + proof["reachable_records"] + proof["unreachable_records"]
+    assert proof["run_configuration"]["id"] and proof["run_configuration"]["version"] >= 1
+
+
 @pytest.mark.spec("req-aydlette-vdr-bridge-8")
 def test_fedramps_report_counts_the_handed_over_pain_and_lev(tmp_path: Path):
     pytest.importorskip(

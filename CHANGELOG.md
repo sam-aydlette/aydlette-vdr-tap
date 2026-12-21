@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.0
+
+No migration in this plugin. Needs fedramp_20x_vdr 0.6.0 or later and TAP 0.8.0 or later (manifest and pyproject floors,
+CI pins: compliance_core 0.9.9, computing_core 0.16.3, fedramp_20x_vdr 0.6.0). What fedramp_20x_vdr receives changes
+form (below). Ratings change only on a grid where the new declarations collector is configured and finds declaration
+dimensions or application flows. Proven on the rampart_20x_playground grid beside StackArmor and Coalfire.
+
+- fedramp_20x_vdr 0.6.0 (bridge-1 to -10). Its evaluation carries PAIN only, and reachability and exploitability are
+  analysis records. `vdr_evaluations` now writes PAIN on the evaluation (backed by the finding's basis node, as
+  before), a `likely_exploitability` record for every rated exposure, and a `network_reachability` record only where
+  reachability rests on evidence: not reachable where reconciliation backs it, reachable where an observer saw a path.
+  Each record names the profile, its digest and the run configuration, and cites its basis and evidence. Records are
+  keyed by profile. The run's record lists every exposure left without a reachability record, with the reason. A
+  record not stated again is deleted. The scheme registration drops `accepts_evidence`, which 0.6.0 removed.
+
+- Declarations from TAP dimensions (declarations-8 to -14). The new `declarations` collector reads each component's
+  exposure intent, data classification, criticality and agency scope from the dimensions on its own node, and each
+  declared flow from computing_core's application flows. Its run configuration names a governed profile
+  (`profile_id`, required), whose new `classification` section says which dimensions hold each field and maps their
+  values onto the method's. Nothing passes through: a value the profile does not map is dropped and named. Data classes
+  add up across dimensions; a single-valued field its dimensions disagree on is not declared. A profile that maps onto
+  anything but the method's values is refused. A declaration the dimensions no longer give is deleted on the next run.
+  Who decided is published as not recorded.
+- Profiles: a second shipped profile, `aydlette-tap-dataclass`, reads TAP's `dataclass.customer` and `dataclass.infra`
+  (customer data, credentials and logs as CUI; sanitized customer data and all infrastructure classes as internal). The
+  starter reads the plugin's own `aydlette.*` dimensions. Every profile's digest changes, since the classification is
+  part of the merged profile.
+- `vdr_evaluations` warns (`CLASSIFICATION_DRIFT`) when its profile classifies dimensions differently from the profile
+  the declarations were read with.
+- README: "Onboarding: your classification", the three ways to start and the rules a classification follows.
+- Known limit: TAP rebuilds a node's dimensions when a collector re-reads it, so a dimension set by hand on a collected
+  node does not last past the next collection (unified-systems-com/tap#2066). Adapters' declarations (the AWS
+  adapter's tags) are unchanged.
+
 ## 0.6.0
 
 No migration, and no rating changes for the same grid: what changes is what the outputs carry.

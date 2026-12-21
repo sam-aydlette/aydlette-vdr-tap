@@ -11,15 +11,15 @@
  "batches": [
   {
    "batch_entity": {
-    "entity_id": "99b644d0-e564-5608-9d6c-a88fa886f989",
+    "entity_id": "dd0b576d-7fd3-4093-a7ce-16ba5a2d07ca",
     "entity_type": "batch",
-    "name": "Aydlette VDR Profiles v0.2.0",
+    "name": "Aydlette VDR Profiles v0.3.0",
     "dimensions": {}
    },
    "batch_node": {
     "source": "plugins.aydlette_vdr.grift.profiles",
-    "name": "Aydlette VDR Profiles v0.2.0",
-    "description": "Seeds one governed profile, aydlette-starter: the sample profile with the recommended settings (the method's global defaults and theta 0.10). It is usable as shipped; a provider that wants different values copies it under its own profile_id and governs that. The batch imports once."
+    "name": "Aydlette VDR Profiles v0.3.0",
+    "description": "Seeds two governed profiles. aydlette-starter: the recommended settings (the method's global defaults and theta 0.10), reading declarations from the plugin's own aydlette.* dimensions. aydlette-tap-dataclass: the same settings, reading data classification from TAP's dataclass.customer and dataclass.infra dimensions. Both are usable as shipped; a provider that wants different values copies one under its own profile_id and governs that. The batch imports once."
    },
    "nodes": [
     {
@@ -34,11 +34,47 @@
      "node": {
       "profile_id": "aydlette-starter",
       "version": "0.2.0",
-      "description": "The sample profile with the recommended settings: the method's global defaults (combining table that moves the severity band down one step per criticality tier, scale table by agency count, severity fallback to a band, no SSVC overlay) and theta 0.10. Usable as shipped. To govern different values, copy it under your own profile_id.",
+      "description": "The sample profile with the recommended settings: the method's global defaults (combining table that moves the severity band down one step per criticality tier, scale table by agency count, severity fallback to a band, no SSVC overlay) and theta 0.10. Declarations are read from the plugin's own aydlette.* dimensions, values as stated. Usable as shipped. To govern different values, copy it under your own profile_id.",
       "document": {
        "theta": 0.1,
        "theta_rationale": "Recommended value. 0.10 is the value the paper's scenario boxes use. A provider that governs a different theta publishes it with its own rationale (REQ-LEV-2).",
        "likely_overdue_margin_hours": 120
+      }
+     }
+    },
+    {
+     "entity": {
+      "entity_id": "46a923ec-435f-4341-89a4-0989bfc495a0",
+      "entity_type": "aydlette_vdr__profile",
+      "name": "Profile aydlette-tap-dataclass 0.1.0",
+      "dimensions": {
+       "fedramp.rule": "vdr"
+      }
+     },
+     "node": {
+      "profile_id": "aydlette-tap-dataclass",
+      "version": "0.1.0",
+      "description": "The starter's recommended settings, for a grid labeled with TAP's dataclass vocabulary. Data classification is read from dataclass.customer (data, creds and logs are CUI; sanitized is internal) and dataclass.infra (code, secrets, logs and admin are internal); nothing maps to PII. Exposure intent, criticality and agency scope are read from the plugin's own aydlette.* dimensions. A dataclass value not listed is dropped and named, so the field falls to the worst case. To govern a different mapping, copy it under your own profile_id.",
+      "document": {
+       "theta": 0.1,
+       "theta_rationale": "Recommended value. 0.10 is the value the paper's scenario boxes use. A provider that governs a different theta publishes it with its own rationale (REQ-LEV-2).",
+       "likely_overdue_margin_hours": 120,
+       "classification": {
+        "data": {
+         "dataclass.customer": {
+          "data": "cui",
+          "creds": "cui",
+          "logs": "cui",
+          "sanitized": "internal"
+         },
+         "dataclass.infra": {
+          "code": "internal",
+          "secrets": "internal",
+          "logs": "internal",
+          "admin": "internal"
+         }
+        }
+       }
       }
      }
     }

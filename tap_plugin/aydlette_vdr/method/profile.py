@@ -5,6 +5,9 @@ or outside the method (REQ-GOV-1, T18), that enables half of the SSVC overlay (T
 not cover every level the pinned rules publish (T19). `deviations` names every place a profile departs from the global
 defaults, so each output can publish them (REQ-PAI-4).
 
+A profile's `classification` says which grid dimensions hold each declaration field and how their values map onto the
+method's vocabulary (`declare.py` reads it). The default reads the plugin's own `aydlette.*` dimensions as stated.
+
 What is global and never in a profile: the classification vocabulary, the fail-safe classification (REQ-PAI-6), the order
 of the checks in Figure 7 and the timeframes, which are read from the rules (REQ-RUL-1).
 """
@@ -21,6 +24,16 @@ BANDS: tuple[str, ...] = ("low", "medium", "high", "critical")
 TIERS: tuple[str, ...] = ("low", "moderate", "high", "critical")
 SCOPES: tuple[str, ...] = ("none", "one", "many")
 DATA_FLAGS: tuple[str, ...] = ("public", "internal", "pii", "cui")
+EXPOSURE: tuple[str, ...] = ("public-edge", "public-backed", "internal")
+#: The fields a declaration reads from dimensions, and the method's values for each. None: free text, read as stated.
+DECLARED_FIELDS: dict[str, tuple[str, ...] | None] = {
+    "exposure_intent": EXPOSURE,
+    "exposure_rationale": None,
+    "data": DATA_FLAGS,
+    "criticality": TIERS,
+    "agency_scope": SCOPES,
+    "metadata_reason": None,
+}
 COMBINING: tuple[str, ...] = ("table",)
 #: The severity fallback sets the band only (REQ-PAI-7). A fallback straight to the scale is not offered: it would skip
 #: the criticality tier, and with it the fail-safe for unresolved findings (REQ-PAI-6).
@@ -57,6 +70,9 @@ GLOBAL_DEFAULTS: dict[str, Any] = {
         },
     },
     "ssvc_overlay": {"automatable_floor": False, "poc_check": False},
+    # Each field: the dimensions that hold it, each with null (its values are the method's, read as stated) or a map from
+    # the provider's values to the method's. A profile that names a field replaces that field's entry.
+    "classification": {fld: {f"aydlette.{fld}": None} for fld in DECLARED_FIELDS},
 }  # fmt: skip
 
 
@@ -68,7 +84,10 @@ def merged(profile: dict[str, Any]) -> dict[str, Any]:
     """The profile with every global default it leaves out filled in."""
     out = copy.deepcopy(GLOBAL_DEFAULTS)
     for key, value in profile.items():
-        out[key] = copy.deepcopy(value)
+        if key == "classification" and isinstance(value, dict):
+            out[key].update(copy.deepcopy(value))  # field by field: a field the profile leaves out keeps the default
+        else:
+            out[key] = copy.deepcopy(value)
     return out
 
 
@@ -140,7 +159,35 @@ def validate(profile: dict[str, Any] | None, rules_levels: Iterable[str]) -> dic
     margin = p.get("likely_overdue_margin_hours", 0)
     if isinstance(margin, bool) or not isinstance(margin, int) or margin < 0:
         raise ProfileError("likely_overdue_margin_hours must be a whole number of hours, at least 0 (REQ-DLN-2)")
+    _check_classification(p["classification"])
     return p
+
+
+def _check_classification(classification: Any) -> None:
+    """Refuse a classification that names a field the method does not read, or maps a value onto anything but the
+    method's vocabulary. A value the map leaves out is not refused here: the reader drops it and names it."""
+    if not isinstance(classification, dict):
+        raise ProfileError("classification must map each declaration field to the dimensions that hold it")
+    for fld, dims in classification.items():
+        if fld not in DECLARED_FIELDS:
+            raise ProfileError(f"classification.{fld} is not a declaration field ({', '.join(DECLARED_FIELDS)})")
+        if not isinstance(dims, dict) or not dims:
+            raise ProfileError(f"classification.{fld} must name at least one dimension")
+        allowed = DECLARED_FIELDS[fld]
+        for dim, values in dims.items():
+            if not isinstance(dim, str) or not dim.strip():
+                raise ProfileError(f"classification.{fld} names a dimension with no name")
+            if values is None:
+                continue
+            if allowed is None:
+                raise ProfileError(f"classification.{fld}: {fld} is free text, so {dim} takes null, not a value map")
+            if not isinstance(values, dict) or not values:
+                raise ProfileError(f"classification.{fld}: {dim} takes null or a map of its values to the method's")
+            for value, target in values.items():
+                if target not in allowed:
+                    raise ProfileError(
+                        f"classification.{fld}: {dim}={value} maps to {target!r}, not one of {', '.join(allowed)}"
+                    )
 
 
 def deviations(profile: dict[str, Any]) -> list[str]:
@@ -156,5 +203,8 @@ def deviations(profile: dict[str, Any]) -> list[str]:
             out.append(path)
 
     for key, default in GLOBAL_DEFAULTS.items():
-        walk(default, p[key], key)
+        if key == "classification":  # dimension names hold dots, so a deviation is named by its field
+            out += [f"{key}.{fld}" for fld in sorted(set(default) | set(p[key])) if default.get(fld) != p[key].get(fld)]
+        else:
+            walk(default, p[key], key)
     return out

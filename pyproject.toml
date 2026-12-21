@@ -7,7 +7,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "LICENSES/*"]
 authors = [{ name = "Sam Aydlette" }]
 dynamic = ["version"]
-dependencies = ["fedramp-20x-vdr-tap", "compliance-core-tap"]
+dependencies = ["fedramp-20x-vdr-tap>=0.6.0,<0.7", "compliance-core-tap"]
 
 [project.entry-points."tap.plugins"]
 aydlette_vdr = "tap_plugin.aydlette_vdr.apps:AydletteVdrConfig"
