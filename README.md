@@ -158,8 +158,9 @@ on, directly or through other components, read from fresh `access` observations.
 floor. The rating names the components that raised it, and the component is queued until someone is recorded as having
 judged its criticality.
 
-Flows: an undeclared observed flow from a public component into an internal one is undeclared exposure (REQ-IRV-8);
-other undeclared flows are queued, and the receiver inherits the sender's data flags until someone decides (T47). A
+Flows: an undeclared observed flow from a public component into an internal one is undeclared exposure (REQ-IRV-8). A
+component is public here when it is declared public or a fresh observation found a path from the internet to it.
+Other undeclared flows are queued, and the receiver inherits the sender's data flags until someone decides (T47). A
 declared flow that carries a flag the receiver lacks, or states neither its contents nor a metadata reason, fails G5.
 Observers must have looked within `observer_freshness_hours` (at most 24): inside-out for every component, outside-in
 too for public-edge ones, or G7 fails. An observation dated after the evaluation instant is not fresh. G7 also fails

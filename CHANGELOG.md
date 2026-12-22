@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.1
+
+No migration, and the same dependencies as 0.7.0. Ratings can get stricter on a grid where a component declared internal
+receives a flow from a component an observer found an internet path to.
+
+- A sender observed to be public counts as public (REQ-IRV-2, REQ-IRV-8; reconcile-19). A flow into a component declared
+  internal, from a sender a fresh observation found an internet path to, now fails G4 when no declaration names the
+  flow, and the component's findings are IRV. A declared flow from such a sender fails G5. Either way the perimeter is
+  not backed. Before, only the sender's own declaration counted, so an internal tag behind a public front door nobody
+  had declared was queued and its findings stayed NIRV.
+
 ## 0.7.0
 
 No migration in this plugin. Needs fedramp_20x_vdr 0.6.0 or later and TAP 0.8.0 or later (manifest and pyproject floors,
