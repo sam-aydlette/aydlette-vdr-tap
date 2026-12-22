@@ -16,7 +16,8 @@ Figure 6, as cells (intent x observed path):
 
 Flows (REQ-IRV-8): an observed flow from a public component into an internal one with no declared flow is undeclared
 exposure (G4); any other undeclared observed flow is queued. A declared flow from a public component into an internal one
-contradicts the declarations (REQ-IRV-2, T5): G5.
+contradicts the declarations (REQ-IRV-2, T5): G5. In both, a component is public when it is declared public or a fresh
+observation found a path from the internet to it, so a front door nobody declared still counts.
 
 Classification on flows (REQ-PAI-5): a declared flow that carries a data flag into a component without it fails G5 (T45);
 a metadata-only flow must publish its reason; an undeclared flow from a sensitive component is queued, and the receiver is
@@ -261,8 +262,7 @@ def reconcile(
 
         # Declared flows into this component (REQ-IRV-2, REQ-PAI-5).
         for f in declared_into.get(cid, []):
-            src = declarations.get(f.source)
-            if _public(src) and intent == "internal":
+            if reachable(f.source) and intent == "internal":
                 st.g5.append(
                     f"declared flow {f.flow_id} from a public component into one declared internal (REQ-IRV-2)"
                 )
@@ -283,10 +283,10 @@ def reconcile(
             if o.target != cid or not o.path_found or (o.source, cid) in declared_pairs:
                 continue
             src = declarations.get(o.source) if o.source else None
-            # The same split as above. A public component feeding one declared internal means the declaration
+            # A public component, declared or observed, feeding one declared internal means the declaration
             # understates exposure, so it fails G4 and the component loses its backing. Any other undeclared flow leaves
             # the exposure as declared and is a question for a person.
-            if _public(src) and intent == "internal":
+            if reachable(o.source) and intent == "internal":
                 st.cell = "undeclared-exposure"
                 st.g4.append(f"observed flow from public component {o.source} with no declared flow (REQ-IRV-8)")
             else:

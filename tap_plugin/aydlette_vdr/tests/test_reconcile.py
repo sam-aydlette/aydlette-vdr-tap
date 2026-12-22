@@ -83,6 +83,21 @@ def test_t39_observed_public_flow_into_internal_is_undeclared_exposure():
     assert st["db"].cell == "undeclared-exposure" and st["db"].g4
 
 
+@pytest.mark.spec("req-aydlette-vdr-reconcile-19")
+@pytest.mark.parametrize("sender", [[], [D("lb", "internal")]], ids=["undeclared", "declared-internal"])
+def test_a_flow_from_a_sender_observed_to_be_public_fails_the_gate(sender):
+    decls, seen = [D("web", "internal"), *sender], flow_seen("lb", "web", "inside-out")
+    declared = [Flow("f1", "lb", "web", carries=("internal",))]
+    undeclared = run(decls, [path("web", False), path("lb", True), seen])["web"]
+    assert undeclared.cell == "undeclared-exposure" and undeclared.g4 and not perimeter_backed(undeclared)
+    # Declaring the flow answers the G4 failure but not the contradiction.
+    stated = run(decls, [path("web", False), path("lb", True), seen], declared)["web"]
+    assert stated.g5 and not perimeter_backed(stated)
+    for lb in (path("lb", False), path("lb", True, age_h=30)):
+        st = run(decls, [path("web", False), lb, seen])["web"]
+        assert not st.g4 and [q["kind"] for q in st.queue] == ["undeclared-flow"]
+
+
 @pytest.mark.spec("req-aydlette-vdr-reconcile-8")
 def test_other_undeclared_flow_is_queued():
     st = run([D("a", "internal"), D("b", "internal")], [path("b", False), flow_seen("a", "b")])

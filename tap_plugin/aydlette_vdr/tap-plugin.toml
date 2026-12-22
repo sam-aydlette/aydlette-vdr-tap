@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.7.0"
+plugin_version = "0.7.1"
 requires_tap = ">=0.8.0"  # fedramp_20x_vdr 0.6.0 floors it; the CARES dimension key is tap.cares (tap 0663242)
 slug = "aydlette_vdr"
 name = "Aydlette VDR"
